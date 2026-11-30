@@ -36,8 +36,10 @@ class ReleaseInput:
             args.expected_manifest_sha256,
         )
         if not any((*identity, args.dataset_container)):
-            if args.preflight_only:
-                raise ValueError("--preflight-only requires a dataset release")
+            if args.preflight_only and not getattr(args, "model_source", ""):
+                raise ValueError(
+                    "--preflight-only requires a dataset release or --model-source"
+                )
             return None
         if not all(identity):
             raise ValueError(
@@ -81,7 +83,7 @@ def add_release_arguments(parser: ArgumentParser) -> None:
     parser.add_argument(
         "--preflight-only",
         action="store_true",
-        help="verify the release and its media on CPU, then exit",
+        help="verify the dataset release or remote model source on CPU, then exit",
     )
 
 

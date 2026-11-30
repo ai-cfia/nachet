@@ -8,20 +8,20 @@ from pathlib import Path
 
 # Resolve shared training code both in the checkout and in the image.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from training_runtime import execute_training  # noqa: E402
-from training_release import (  # noqa: E402
-    ReleaseInput,
-    add_release_arguments,
-    check_training_release,
-)
-from training_options import (  # noqa: E402
+from stage_training_model import base_model_directory, check_base_model
+from training_options import (
     RunProfile,
     build_training_command,
     effective_run_profile,
     input_path,
     training_parser,
 )
-
+from training_release import (
+    ReleaseInput,
+    add_release_arguments,
+    check_training_release,
+)
+from training_runtime import execute_training
 
 RUN_PROFILES = {
     "smoke": RunProfile(
@@ -104,7 +104,7 @@ def main() -> int:
         train_dir = input_path(args.dataset_root, args.train_dir)
         if args.validation_dir != "none":
             validation_dir = input_path(args.dataset_root, Path(args.validation_dir))
-    model_path = input_path(args.dataset_root, args.model_path)
+    local_model = input_path(args.dataset_root, args.model_path)
 
     if not args.dataset_root.is_dir():
         raise FileNotFoundError(f"dataset root does not exist: {args.dataset_root}")
@@ -114,35 +114,38 @@ def main() -> int:
         raise FileNotFoundError(
             f"validation directory does not exist: {validation_dir}"
         )
-    if not model_path.is_dir():
-        raise FileNotFoundError(f"base model does not exist: {model_path}")
     if not args.trainer_path.is_file():
         raise FileNotFoundError(f"trainer does not exist: {args.trainer_path}")
+
+    if args.preflight_only or not args.model_source:
+        check_base_model(local_model, args.model_source)
 
     release_reference = None
     if release is not None:
         release_reference = check_training_release(
             release, "classifier", verify_media=args.preflight_only or args.dry_run
         )
-        if args.preflight_only:
-            print(f"Verified {release.name}/{release.version} at {release.manifest_sha256}")
-            return 0
-
-    def command_for_resume(output_path: Path, checkpoint: Path | None) -> list[str]:
-        command = build_command(
-            args.trainer_path,
-            train_dir,
-            model_path,
-            output_path,
-            run_profile,
-            checkpoint,
-            validation_dir,
-        )
+    if args.preflight_only:
         if release is not None:
-            command.extend(release.trainer_args())
-        return command
+            print(f"Verified {release.name}/{release.version} at {release.manifest_sha256}")
+        return 0
 
-    return execute_training(args, command_for_resume, release_reference=release_reference)
+    with base_model_directory(local_model, args.model_source) as model_path:
+        def command_for_resume(output_path: Path, checkpoint: Path | None) -> list[str]:
+            command = build_command(
+                args.trainer_path,
+                train_dir,
+                model_path,
+                output_path,
+                run_profile,
+                checkpoint,
+                validation_dir,
+            )
+            if release is not None:
+                command.extend(release.trainer_args())
+            return command
+
+        return execute_training(args, command_for_resume, release_reference=release_reference)
 
 
 if __name__ == "__main__":

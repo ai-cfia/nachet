@@ -25,13 +25,10 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 spec = yaml.safe_load(path.read_text())["spec"]
                 templates = {item["name"]: item for item in spec["templates"]}
                 steps = templates[spec["entrypoint"]]["steps"]
-                download_step = steps[0][0]
-                self.assertEqual(download_step["template"], "download-base-model")
-                self.assertIn("['model-source'] != ''", download_step["when"])
-                self.assertNotIn("continueOn", download_step)
-                self.assertEqual(steps[1][0]["template"], "verify-dataset-release")
-                self.assertEqual(steps[2][0]["template"], "train")
-                self.assertNotIn("continueOn", steps[1][0])
+                self.assertEqual(steps[0][0]["template"], "verify-dataset-release")
+                self.assertEqual(steps[1][0]["template"], "train")
+                self.assertNotIn("continueOn", steps[0][0])
+                self.assertNotIn("download-base-model", templates)
                 preflight = templates["verify-dataset-release"]["container"]
                 train = templates["train"]["container"]
                 self.assertEqual(preflight["image"], train["image"])
@@ -44,47 +41,48 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 }
                 self.assertEqual(defaults["model-source"], "")
                 self.assertEqual(defaults["model-path"], "model")
-                download = templates["download-base-model"]["container"]
-                self.assertEqual(download["image"], preflight["image"])
-                self.assertEqual(
-                    download["envFrom"],
-                    [
-                        {
-                            "secretRef": {
-                                "name": "{{workflow.parameters.dataset-credentials-secret}}"
-                            }
-                        }
-                    ],
+                self.assertIn("['model-source'] != ''", steps[0][0]["when"])
+                self.assertFalse(
+                    any(
+                        mount["mountPath"] == "/runs"
+                        for mount in preflight["volumeMounts"]
+                    )
                 )
-                self.assertEqual(
-                    download["args"],
-                    [
-                        "--model-source",
-                        "{{workflow.parameters.model-source}}",
-                        "--destination",
-                        "/runs/{{workflow.name}}/base-model",
-                    ],
+                temporary_path = next(
+                    env["value"]
+                    for env in train["env"]
+                    if env["name"] == "NACHET_MODEL_TEMP_DIR"
                 )
-                model_paths = []
+                model_mount = next(
+                    mount
+                    for mount in train["volumeMounts"]
+                    if mount["mountPath"] == temporary_path
+                )
+                volumes = {volume["name"]: volume for volume in spec["volumes"]}
+                self.assertEqual(volumes[model_mount["name"]]["emptyDir"], {})
+                dataset_secret = "{{workflow.parameters.dataset-credentials-secret}}"
+                local_args = (
+                    ("train-dir", "validation-dir")
+                    if kind == "classifier"
+                    else ("dataset-config",)
+                )
                 for container in (preflight, train):
+                    self.assertIn(
+                        dataset_secret,
+                        [
+                            source["secretRef"]["name"]
+                            for source in container["envFrom"]
+                        ],
+                    )
                     args = container["args"]
-                    model_paths.append(args[args.index("--model-path") + 1])
-                    runs = next(
-                        mount
-                        for mount in container["volumeMounts"]
-                        if mount["mountPath"] == "/runs"
-                    )
-                    self.assertEqual(
-                        runs["subPath"], download["volumeMounts"][0]["subPath"]
-                    )
-                self.assertEqual(model_paths[0], model_paths[1])
-                self.assertIn("workflow.parameters['model-path']", model_paths[0])
-                self.assertIn(
-                    "'/runs/' + workflow.name + '/base-model'", model_paths[0]
-                )
+                    for name in ("model-source", "model-path", *local_args):
+                        self.assertEqual(
+                            args[args.index(f"--{name}") + 1],
+                            "{{workflow.parameters." + name + "}}",
+                        )
                 for name in (*identity, "dataset-container"):
                     self.assertEqual(defaults[name], "")
-                    self.assertIn(f"['{name}'] != ''", steps[1][0]["when"])
+                    self.assertIn(f"['{name}'] != ''", steps[0][0]["when"])
                     for container in (preflight, train):
                         args = container["args"]
                         self.assertEqual(
