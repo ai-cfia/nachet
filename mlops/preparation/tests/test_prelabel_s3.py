@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import cv2
 import numpy as np
 import pytest
-from blob.exceptions import BlobNotFoundError
+from blob.exceptions import BlobNotFoundError, BlobStorageError
 
 import prelabel as module
 from prepare_images import save_coco
@@ -216,3 +216,18 @@ def test_failed_s3_model_download_leaves_no_snapshot_and_can_retry(
     assert (path / "model.safetensors").read_bytes() == b"weights"
     with pytest.raises(FileExistsError, match="different or untracked snapshot"):
         provider.storage.stage_model("models", prefix, path, "different-revision")
+
+
+def test_s3_model_cannot_supply_the_preparation_receipt(tmp_path, s3_provider):
+    prefix = "fixtures/checkpoint/"
+    s3_provider.objects["test-model-bucket", f"{prefix}.nachet-model-source.json"] = (
+        b"unexpected receipt"
+    )
+
+    with pytest.raises(BlobStorageError, match="Invalid S3 model key"):
+        s3_provider.storage.stage_model(
+            "test-model-bucket", prefix, tmp_path / "model", "revision"
+        )
+
+    s3_provider.client.get_object.assert_not_called()
+    assert not list(tmp_path.iterdir())
