@@ -15,6 +15,23 @@ sys.path.insert(0, str(SCRIPT.parents[2]))
 from training_runtime import execute_training  # noqa: E402
 
 
+# Exercise the CLI in a subprocess with a fake S3 model snapshot.
+MODEL_BOOTSTRAP = """
+from contextlib import nullcontext
+from pathlib import Path
+import runpy
+import sys
+from unittest.mock import patch
+
+script, model = sys.argv[1:3]
+sys.path.insert(0, str(Path(script).resolve().parents[2]))
+sys.argv = [script, *sys.argv[3:]]
+with patch("stage_training_model.base_model_directory", return_value=nullcontext(Path(model))):
+    runpy.run_path(script, run_name="__main__")
+"""
+MODEL_SOURCE = "s3://test-model-bucket/fixtures/checkpoint/"
+
+
 class RunTrainingTest(unittest.TestCase):
     def test_relative_paths_remain_absolute_in_trainer_command(self):
         result = subprocess.run(
@@ -70,13 +87,16 @@ class RunTrainingTest(unittest.TestCase):
     def command(self) -> list[str]:
         return [
             sys.executable,
+            "-c",
+            MODEL_BOOTSTRAP,
             str(SCRIPT),
+            str(self.model),
             "--dataset-root",
             str(self.dataset),
             "--dataset-config",
             self.config.name,
-            "--model-path",
-            self.model.name,
+            "--model-source",
+            MODEL_SOURCE,
             "--run-profile",
             "smoke",
             "--run-id",

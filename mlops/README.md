@@ -32,10 +32,8 @@ its existing PVC for checkpoints and optional external evaluation inputs.
 Set `model-source` to an `s3://bucket/prefix/` model snapshot URI to download
 the base model into the training pod's disk-backed scratch volume. Use the
 dataset secret's `S3_ACCESS_KEY` and `S3_SECRET_KEY` with list and read access
-to the model prefix. Preflight lists the prefix and checks access to
-`config.json`. The training launcher downloads the files and removes them
-when it exits. Leave `model-source` blank to load the model from `model-path`
-on the PVC.
+to the model prefix. The training launcher downloads the files and removes
+them when it exits.
 
 A CPU pod verifies the ready release, manifest pin, and object checksums before
 the workflow schedules a GPU pod. RT-DETR reads the reviewed detection PNGs and

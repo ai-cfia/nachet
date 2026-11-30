@@ -7,13 +7,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from stage_training_model import base_model_directory, check_base_model
+from stage_training_model import base_model_directory
+from training_release import main as verify_release
 
 
 class StageTrainingModelTests(unittest.TestCase):
     def setUp(self):
         self.scratch = Path(self.enterContext(TemporaryDirectory()))
-        self.local_model = self.scratch / "local-model"
         self.bucket = "test-model-bucket"
         self.prefix = "fixtures/checkpoint/"
         self.source = f"s3://{self.bucket}/{self.prefix}"
@@ -40,16 +40,6 @@ class StageTrainingModelTests(unittest.TestCase):
             {"Contents": [{"Key": self.prefix + name}]} for name in names
         ]
 
-    def test_preflight_checks_access_without_downloading(self):
-        self.list_files("", "config.json")
-        check_base_model(self.local_model, self.source)
-
-        self.client.head_object.assert_called_once_with(
-            Bucket=self.bucket, Key=f"{self.prefix}config.json"
-        )
-        self.client.get_object.assert_not_called()
-        self.assertEqual(list(self.scratch.iterdir()), [])
-
     def test_downloads_nested_files_and_cleans_up_after_use(self):
         self.list_files("", "config.json", "nested/model.safetensors")
         self.client.get_object.side_effect = [
@@ -57,7 +47,7 @@ class StageTrainingModelTests(unittest.TestCase):
             {"Body": BytesIO(b"weights")},
         ]
 
-        with base_model_directory(self.local_model, self.source) as model:
+        with base_model_directory(self.source) as model:
             self.assertEqual(model.parent, self.scratch)
             self.assertEqual((model / "config.json").read_bytes(), b"config")
             self.assertEqual(
@@ -83,11 +73,11 @@ class StageTrainingModelTests(unittest.TestCase):
 
         with (
             self.assertRaisesRegex(OSError, "download interrupted"),
-            base_model_directory(self.local_model, self.source),
+            base_model_directory(self.source),
         ):
             self.fail("training received an incomplete model")
         self.assertEqual(list(self.scratch.iterdir()), [])
-        with base_model_directory(self.local_model, self.source) as model:
+        with base_model_directory(self.source) as model:
             self.assertEqual((model / "model.safetensors").read_bytes(), b"weights")
 
     def test_empty_prefix_or_unsafe_key_leaves_no_download(self):
@@ -96,7 +86,7 @@ class StageTrainingModelTests(unittest.TestCase):
                 self.list_files(*names)
                 with (
                     self.assertRaises(error),
-                    base_model_directory(self.local_model, self.source),
+                    base_model_directory(self.source),
                 ):
                     self.fail("training received an invalid model")
                 self.assertEqual(list(self.scratch.iterdir()), [])
@@ -114,14 +104,32 @@ class StageTrainingModelTests(unittest.TestCase):
             ),
             self.assertRaisesRegex(ValueError, "model-source requires S3_ACCESS_KEY"),
         ):
-            check_base_model(self.local_model, self.source)
+            with base_model_directory(self.source):
+                self.fail("training used the MLflow credentials")
         self.create_client.assert_not_called()
 
-    def test_blank_source_uses_local_directory_without_s3(self):
-        self.local_model.mkdir()
-
-        check_base_model(self.local_model, "")
-        with base_model_directory(self.local_model, "") as model:
-            self.assertEqual(model, self.local_model)
-        self.assertTrue(self.local_model.exists())
+    def test_dataset_verifier_needs_no_model(self):
+        args = [
+            "training_release",
+            "--kind",
+            "classifier",
+            "--dataset-name",
+            "example",
+            "--dataset-version",
+            "v1",
+            "--expected-manifest-sha256",
+            "a" * 64,
+            "--dataset-container",
+            "test-dataset-bucket",
+        ]
+        with (
+            patch("sys.argv", args),
+            patch("training_release.check_training_release") as check_release,
+        ):
+            verify_release()
+        release, kind = check_release.call_args.args
+        self.assertEqual(
+            (release.name, release.version, kind), ("example", "v1", "classifier")
+        )
+        self.assertEqual(check_release.call_args.kwargs, {"verify_media": True})
         self.create_client.assert_not_called()

@@ -1,4 +1,4 @@
-"""Resolve local and S3 base models for the training launchers."""
+"""Download S3 base models for the training launchers."""
 
 import os
 from collections.abc import Iterator
@@ -42,34 +42,9 @@ def _model_client():
         yield client
 
 
-def _check_local_model(path: Path) -> None:
-    if not path.is_dir():
-        raise FileNotFoundError(f"base model does not exist: {path}")
-
-
-def check_base_model(local_path: Path, source: str) -> None:
-    """Check model access in preflight without copying any weights."""
-    if not source:
-        _check_local_model(local_path)
-        return
-
-    bucket, prefix = _s3_location(source)
-    with _model_client() as client:
-        if next(_model_keys(client, bucket, prefix), None) is None:
-            raise FileNotFoundError(
-                f"No model files found under s3://{bucket}/{prefix}"
-            )
-        client.head_object(Bucket=bucket, Key=f"{prefix}config.json")
-
-
 @contextmanager
-def base_model_directory(local_path: Path, source: str) -> Iterator[Path]:
-    """Use a local model or download one into a temporary directory for training."""
-    if not source:
-        _check_local_model(local_path)
-        yield local_path
-        return
-
+def base_model_directory(source: str) -> Iterator[Path]:
+    """Download an S3 model into a temporary directory for training."""
     bucket, prefix = _s3_location(source)
     print(f"Downloading base model from s3://{bucket}/{prefix}", flush=True)
     with TemporaryDirectory(

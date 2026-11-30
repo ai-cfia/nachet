@@ -139,14 +139,8 @@ def training_parser(
         help="working directory containing the prepared dataset",
     )
     parser.add_argument(
-        "--model-path",
-        type=Path,
-        default=Path("model"),
-        help="local base model path when --model-source is blank",
-    )
-    parser.add_argument(
         "--model-source",
-        default="",
+        required=True,
         help="S3 base model snapshot URI, downloaded to temporary storage for training",
     )
     parser.add_argument(
