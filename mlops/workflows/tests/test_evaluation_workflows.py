@@ -46,7 +46,9 @@ class EvaluationWorkflowTests(unittest.TestCase):
             else "external-validation-config"
         )
         validation_argument = next(
-            item for item in spec["arguments"]["parameters"] if item["name"] == parameter
+            item
+            for item in spec["arguments"]["parameters"]
+            if item["name"] == parameter
         )
         self.assertEqual(validation_argument["value"], "none")
         self.assertEqual(
