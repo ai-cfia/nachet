@@ -8,20 +8,20 @@ from pathlib import Path
 
 # Resolve shared training code both in the checkout and in the image.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from stage_training_model import base_model_directory, check_base_model
-from training_options import (
+from stage_training_model import base_model_directory, check_base_model  # noqa: E402
+from training_options import (  # noqa: E402
     RunProfile,
     build_training_command,
     effective_run_profile,
     input_path,
     training_parser,
 )
-from training_release import (
+from training_release import (  # noqa: E402
     ReleaseInput,
     add_release_arguments,
     check_training_release,
 )
-from training_runtime import execute_training
+from training_runtime import execute_training  # noqa: E402
 
 RUN_PROFILES = {
     "smoke": RunProfile(
