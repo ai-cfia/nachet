@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 
 SCRIPT = Path(__file__).parents[1] / "src" / "run_training.py"
 sys.path.insert(0, str(SCRIPT.parents[2]))
+from stage_training_model import training_model_directory  # noqa: E402
 from training_runtime import execute_training  # noqa: E402
 
 
@@ -307,6 +308,9 @@ class MlflowClient:
                     output.mkdir(parents=True)
                     (source / "mlflow-run-id").write_text("previous-mlflow-run\n")
                     checkpoint = output / "checkpoint-40"
+                    partial_checkpoint = retry and outcome == "dry-run"
+                    if partial_checkpoint:
+                        checkpoint.mkdir()
                     args = Namespace(
                         runs_root=self.runs, run_id=run_id, dataset_root=self.dataset,
                         resume_run_id=None if retry else source.name,
@@ -324,7 +328,10 @@ class MlflowClient:
 
                     def download(*, artifact_uri, dst_path):
                         model = Path(dst_path) / "model"
-                        self.write_complete_checkpoint(model / "artifacts" / checkpoint.name)
+                        restored = model / "artifacts" / checkpoint.name
+                        self.write_complete_checkpoint(restored)
+                        for name in ("config.json", "preprocessor_config.json"):
+                            (restored / name).touch()
                         return str(model)
 
                     downloads = Mock(side_effect=download)
@@ -340,7 +347,8 @@ class MlflowClient:
                         patch("training_runtime.run_and_tee", trainer),
                     ):
                         def command(_output, resume):
-                            return ["train", str(resume)]
+                            with training_model_directory("", resume, dry_run=args.dry_run) as model:
+                                return ["train", str(resume), str(model)]
                         if outcome == "mismatch":
                             with self.assertRaisesRegex(ValueError, "Training data release differs"):
                                 execute_training(args, command, release_reference=reference)
@@ -350,12 +358,14 @@ class MlflowClient:
                         downloads.assert_called_once()
                         self.assertTrue(checkpoint.is_dir())
                         trainer.assert_called_once()
-                        self.assertEqual(trainer.call_args.args[0], ["train", str(checkpoint)])
+                        self.assertEqual(trainer.call_args.args[0], ["train", str(checkpoint), str(checkpoint)])
                     else:
                         downloads.assert_not_called()
                         trainer.assert_not_called()
                         client.set_terminated.assert_not_called()
-                        self.assertEqual(list(output.iterdir()), [])
+                        self.assertEqual(
+                            list(output.iterdir()), [checkpoint] if partial_checkpoint else []
+                        )
                         self.assertEqual((source / "mlflow-run-id").read_text(), "previous-mlflow-run\n")
                         if not retry:
                             self.assertFalse((self.runs / run_id).exists())
@@ -399,6 +409,8 @@ class MlflowClient:
         run_root = self.runs / "test-run"
         complete = run_root / "trainer-output" / "checkpoint-40"
         self.write_complete_checkpoint(complete)
+        for name in ("config.json", "preprocessor_config.json"):
+            (complete / name).touch()
         partial = run_root / "trainer-output" / "checkpoint-50"
         partial.mkdir()
         (partial / "model.safetensors").write_text("weights", encoding="utf-8")
@@ -417,7 +429,7 @@ class MlflowClient:
         environment["TRAINER_ARGUMENTS_FILE"] = str(arguments_file)
         environment["TRAINER_RUN_ID_FILE"] = str(trainer_run_id_file)
 
-        result = self.run_runtime(environment)
+        result = self.run_runtime(environment, "--model-source", "")
 
         self.assertEqual(result.returncode, 0, result.stderr)
         arguments = arguments_file.read_text().splitlines()
@@ -425,6 +437,7 @@ class MlflowClient:
             self.command_value(arguments, "--resume_from_checkpoint"),
             str(complete),
         )
+        self.assertEqual(self.command_value(arguments, "--model_name_or_path"), str(complete))
         self.assertEqual(trainer_run_id_file.read_text(), "existing-mlflow-run")
         self.assertFalse(partial.exists())
         self.assertEqual((run_root / "exit-code").read_text(), "0\n")

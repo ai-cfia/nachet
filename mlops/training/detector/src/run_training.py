@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import argparse
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 
 # Resolve shared training code both in the checkout and in the image.
 training_root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(training_root))
-from stage_training_model import base_model_directory  # noqa: E402
+from stage_training_model import training_model_directory  # noqa: E402
 from training_options import (  # noqa: E402
     RunProfile,
     build_training_command,
@@ -117,8 +118,11 @@ def main() -> int:
             release, "detector", verify_media=args.dry_run
         )
 
-    with base_model_directory(args.model_source) as model_path:
+    with ExitStack() as resources:
         def command_for_resume(output_path: Path, checkpoint: Path | None) -> list[str]:
+            model_path = resources.enter_context(
+                training_model_directory(args.model_source, checkpoint, dry_run=args.dry_run)
+            )
             command = build_command(
                 args.trainer_path,
                 dataset_config,

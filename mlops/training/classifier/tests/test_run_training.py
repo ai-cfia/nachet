@@ -91,6 +91,8 @@ class ClassifierCommandTest(unittest.TestCase):
                 "rng_state.pth",
                 "trainer_state.json",
                 "training_args.bin",
+                "config.json",
+                "preprocessor_config.json",
             ):
                 (checkpoint / name).touch()
             (source / "mlflow-run-id").write_text("existing-run\n")
@@ -106,8 +108,6 @@ class ClassifierCommandTest(unittest.TestCase):
                 "Training",
                 "--validation-dir",
                 "Validation",
-                "--model-source",
-                MODEL_SOURCE,
                 "--run-profile",
                 "smoke",
                 "--run-id",
@@ -130,6 +130,7 @@ class ClassifierCommandTest(unittest.TestCase):
                 "--save_total_limit": "1",
                 "--per_device_train_batch_size": "3",
                 "--resume_from_checkpoint": str(checkpoint),
+                "--model_name_or_path": str(checkpoint),
             }.items():
                 self.assertEqual(command[command.index(flag) + 1], value)
             self.assertNotIn("--dataset_config", command)

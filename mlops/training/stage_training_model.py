@@ -72,3 +72,29 @@ def base_model_directory(source: str) -> Iterator[Path]:
                 f"No model config.json found under s3://{bucket}/{prefix}"
             )
         yield directory
+
+
+@contextmanager
+def training_model_directory(
+    source: str, checkpoint: Path | None, *, dry_run: bool
+) -> Iterator[Path]:
+    """Use a self-contained checkpoint or fall back to the S3 base model."""
+    if checkpoint is not None and dry_run:
+        from checkpoints import checkpoint_is_complete
+
+        # A dry run can plan an archived checkpoint without restoring it.
+        if not checkpoint_is_complete(checkpoint):
+            yield checkpoint
+            return
+    if checkpoint is not None and all(
+        (checkpoint / name).is_file()
+        for name in ("config.json", "preprocessor_config.json")
+    ):
+        yield checkpoint
+        return
+    if not source:
+        raise ValueError(
+            "--model-source is required without a self-contained checkpoint"
+        )
+    with base_model_directory(source) as model_path:
+        yield model_path

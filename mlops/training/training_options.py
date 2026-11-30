@@ -140,8 +140,8 @@ def training_parser(
     )
     parser.add_argument(
         "--model-source",
-        required=True,
-        help="S3 base model snapshot URI, downloaded to temporary storage for training",
+        default="",
+        help="S3 base model URI, required for fresh training or a checkpoint missing model files",
     )
     parser.add_argument(
         "--run-profile",

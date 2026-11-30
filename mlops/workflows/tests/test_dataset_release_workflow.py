@@ -46,7 +46,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                     parameter["name"]: parameter.get("value")
                     for parameter in spec["arguments"]["parameters"]
                 }
-                self.assertIsNone(defaults["model-source"])
+                self.assertEqual(defaults["model-source"], "")
                 self.assertNotIn("model-path", defaults)
                 self.assertNotIn("model-source", steps[0][0]["when"])
                 self.assertEqual(

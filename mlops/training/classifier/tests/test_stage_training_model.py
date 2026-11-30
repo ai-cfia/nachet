@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from stage_training_model import base_model_directory
+from stage_training_model import base_model_directory, training_model_directory
 from training_release import main as verify_release
 
 
@@ -107,6 +107,18 @@ class StageTrainingModelTests(unittest.TestCase):
             with base_model_directory(self.source):
                 self.fail("training used the MLflow credentials")
         self.create_client.assert_not_called()
+
+    def test_checkpoint_missing_processor_uses_the_base_model(self):
+        checkpoint = self.scratch / "checkpoint-1"
+        checkpoint.mkdir()
+        (checkpoint / "config.json").touch()
+        self.list_files("config.json")
+        self.client.get_object.return_value = {"Body": BytesIO(b"config")}
+
+        with training_model_directory(self.source, checkpoint, dry_run=False) as model:
+            self.assertNotEqual(model, checkpoint)
+            self.assertEqual((model / "config.json").read_bytes(), b"config")
+        self.client.get_object.assert_called_once()
 
     def test_dataset_verifier_needs_no_model(self):
         args = [
