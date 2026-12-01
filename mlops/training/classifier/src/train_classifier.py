@@ -96,7 +96,7 @@ import mlflow
 
 # Shared modules live under training/ in a checkout and /opt/ in the image.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from checkpoints import RecoverCheckpointArchives  # noqa: E402
+from checkpoints import RecoverCheckpointArchives, training_attempt_name  # noqa: E402
 from training_release import load_training_release, stream_media  # noqa: E402
 
 """ Fine-tuning a 🤗 Transformers model for image classification"""
@@ -575,8 +575,10 @@ def train_classifier(transform_factory):
         )
 
     mlflow.autolog()
+    checkpoint = training_args.resume_from_checkpoint or last_checkpoint
+    run_name = training_attempt_name(checkpoint) if training_args.do_train else None
     # MLflow parameters cannot change within a run; give each attempt a child run.
-    with mlflow.start_run(), mlflow.start_run(nested=True):
+    with mlflow.start_run(), mlflow.start_run(nested=True, run_name=run_name):
         if released_data is not None:
             mlflow.log_params(released_data.registration.training_reference())
         # Trainer records model settings; record the image-folder inputs alongside them.
@@ -604,7 +606,6 @@ def train_classifier(transform_factory):
 
         logger.info("[stage] Starting training...")
         if training_args.do_train:
-            checkpoint = training_args.resume_from_checkpoint or last_checkpoint
             logger.info(
                 "[stage] trainer.train starting (checkpoint=%s, grad_accum=%s, batch_size=%s)",
                 checkpoint,

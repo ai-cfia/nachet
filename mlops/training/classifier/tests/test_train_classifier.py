@@ -245,6 +245,10 @@ train_classifier.main()
             attempts = [run for run in runs if run.data.tags.get("mlflow.parentRunId") == run_id]
             self.assertEqual(len(attempts), 2)
             self.assertEqual({run.info.status for run in attempts}, {"FAILED", "FINISHED"})
+            self.assertEqual(
+                {run.info.status: run.info.run_name for run in attempts},
+                {"FAILED": "Train from epoch 0", "FINISHED": "Resume from epoch 1"},
+            )
             run = next(run for run in attempts if run.info.status == "FINISHED")
             self.assertEqual(run.data.params["output_dir"], str(output))
             self.assertEqual(run.data.params["resume_from_checkpoint"], str(checkpoints[-1]))

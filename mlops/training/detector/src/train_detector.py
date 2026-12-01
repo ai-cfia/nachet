@@ -92,7 +92,7 @@ import mlflow
 
 # Shared modules live under training/ in a checkout and /opt/ in the image.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from checkpoints import RecoverCheckpointArchives  # noqa: E402
+from checkpoints import RecoverCheckpointArchives, training_attempt_name  # noqa: E402
 from training_release import load_training_release, stream_media  # noqa: E402
 
 
@@ -959,8 +959,10 @@ def train_detector(
         threshold=0.0,
     )
     mlflow.autolog()
+    checkpoint = training_args.resume_from_checkpoint
+    run_name = training_attempt_name(checkpoint) if training_args.do_train else None
     # MLflow parameters cannot change within a run; give each attempt a child run.
-    with mlflow.start_run(), mlflow.start_run(nested=True):
+    with mlflow.start_run(), mlflow.start_run(nested=True, run_name=run_name):
         if released_data is not None:
             mlflow.log_params(released_data.registration.training_reference())
 
@@ -977,9 +979,7 @@ def train_detector(
 
         # Training
         if training_args.do_train:
-            train_result = trainer.train(
-                resume_from_checkpoint=training_args.resume_from_checkpoint
-            )
+            train_result = trainer.train(resume_from_checkpoint=checkpoint)
             trainer.save_model()
             trainer.log_metrics("train", train_result.metrics)
             trainer.save_metrics("train", train_result.metrics)

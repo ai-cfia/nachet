@@ -20,17 +20,34 @@ logger = logging.getLogger(__name__)
 
 CHECKPOINT_PATTERN = re.compile(r"^checkpoint-([1-9][0-9]*)$")
 MAX_CHECKPOINT_SELECTIONS = 3
+TRAINER_STATE_FILENAME = "trainer_state.json"
 REQUIRED_CHECKPOINT_FILES = (
     "optimizer.pt",
     "rng_state.pth",
     "scheduler.pt",
-    "trainer_state.json",
+    TRAINER_STATE_FILENAME,
     "training_args.bin",
 )
 MODEL_WEIGHT_FILES = (
     "model.safetensors",
     "pytorch_model.bin",
 )
+
+
+def training_attempt_name(checkpoint: str | Path | None) -> str:
+    """Name a training attempt from the epoch saved in its checkpoint."""
+    if checkpoint is None:
+        return "Train from epoch 0"
+
+    path = Path(checkpoint)
+    try:
+        state = json.loads((path / TRAINER_STATE_FILENAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return f"Resume from {path.name}"
+    epoch = state.get("epoch") if isinstance(state, dict) else None
+    if isinstance(epoch, (float, int)):
+        return f"Resume from epoch {epoch:g}"
+    return f"Resume from {path.name}"
 
 
 def checkpoint_is_complete(path: Path) -> bool:
