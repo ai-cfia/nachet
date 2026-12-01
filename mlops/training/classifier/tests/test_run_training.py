@@ -9,6 +9,23 @@ from pathlib import Path
 SCRIPT = Path(__file__).parents[1] / "src" / "run_training.py"
 
 
+# Exercise the CLI in a subprocess with a fake S3 model snapshot.
+MODEL_BOOTSTRAP = """
+from contextlib import nullcontext
+from pathlib import Path
+import runpy
+import sys
+from unittest.mock import patch
+
+script, model = sys.argv[1:3]
+sys.path.insert(0, str(Path(script).resolve().parents[2]))
+sys.argv = [script, *sys.argv[3:]]
+with patch("stage_training_model.base_model_directory", return_value=nullcontext(Path(model))):
+    runpy.run_path(script, run_name="__main__")
+"""
+MODEL_SOURCE = "s3://test-model-bucket/fixtures/checkpoint/"
+
+
 class ClassifierCommandTest(unittest.TestCase):
     def test_empty_validation_directory_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -19,9 +36,9 @@ class ClassifierCommandTest(unittest.TestCase):
                 with self.subTest(value=value):
                     result = subprocess.run(
                         [
-                            sys.executable, str(SCRIPT),
+                            sys.executable, "-c", MODEL_BOOTSTRAP, str(SCRIPT), str(root / "model"),
                             "--dataset-root", str(root),
-                            "--train-dir", "Training", "--model-path", "model",
+                            "--train-dir", "Training", "--model-source", MODEL_SOURCE,
                             "--run-profile", "smoke", "--run-id", "test",
                             "--validation-dir", value, "--dry-run",
                         ],
@@ -39,9 +56,9 @@ class ClassifierCommandTest(unittest.TestCase):
                 (root / "dataset" / name).mkdir(parents=True)
             result = subprocess.run(
                 [
-                    sys.executable, str(SCRIPT.resolve()),
+                    sys.executable, "-c", MODEL_BOOTSTRAP, str(SCRIPT.resolve()), str(root / "dataset" / "model"),
                     "--dataset-root", "dataset", "--train-dir", "Training",
-                    "--validation-dir", "Validation", "--model-path", "model",
+                    "--validation-dir", "Validation", "--model-source", MODEL_SOURCE,
                     "--runs-root", "runs", "--run-id", "new",
                     "--run-profile", "smoke", "--dry-run",
                 ],
@@ -74,20 +91,23 @@ class ClassifierCommandTest(unittest.TestCase):
                 "rng_state.pth",
                 "trainer_state.json",
                 "training_args.bin",
+                "config.json",
+                "preprocessor_config.json",
             ):
                 (checkpoint / name).touch()
             (source / "mlflow-run-id").write_text("existing-run\n")
             arguments = [
                 sys.executable,
+                "-c",
+                MODEL_BOOTSTRAP,
                 str(SCRIPT),
+                str(root / "model"),
                 "--dataset-root",
                 str(root),
                 "--train-dir",
                 "Training",
                 "--validation-dir",
                 "Validation",
-                "--model-path",
-                "model",
                 "--run-profile",
                 "smoke",
                 "--run-id",
@@ -110,6 +130,7 @@ class ClassifierCommandTest(unittest.TestCase):
                 "--save_total_limit": "1",
                 "--per_device_train_batch_size": "3",
                 "--resume_from_checkpoint": str(checkpoint),
+                "--model_name_or_path": str(checkpoint),
             }.items():
                 self.assertEqual(command[command.index(flag) + 1], value)
             self.assertNotIn("--dataset_config", command)

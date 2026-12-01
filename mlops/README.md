@@ -27,8 +27,15 @@ Set `dataset-credentials-secret` to use another Secret. The Secret needs
 schema, and S3 read credentials. For Ceph, use the dataset-specific
 `S3_ENDPOINT_URL`, `S3_ACCESS_KEY`, and `S3_SECRET_KEY` settings. Grant read
 access to the release registry and the bucket's release objects. Training uses
-its existing PVC for base model weights, checkpoints, and optional external
-evaluation inputs.
+its existing PVC for checkpoints and optional external evaluation inputs.
+
+Set `model-source` to an `s3://bucket/prefix/` model snapshot URI to download
+the base model into the training pod's disk-backed scratch volume. Use the
+dataset secret's `S3_ACCESS_KEY` and `S3_SECRET_KEY` with list and read access
+to the model prefix. The training launcher downloads the files and removes
+them when it exits. A resume uses the checkpoint's own model files when it
+contains both the model and image processor configurations. In that case
+`model-source` can be left blank.
 
 A CPU pod verifies the ready release, manifest pin, and object checksums before
 the workflow schedules a GPU pod. RT-DETR reads the reviewed detection PNGs and

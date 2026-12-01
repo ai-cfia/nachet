@@ -13,7 +13,7 @@ From the repository root, install into your active Python environment:
 uv pip install -e ./mlops/blob
 ```
 
-For a sibling consumer such as `mlops/DatasetController`, add `nachet-blob==0.1.0`
+For a sibling consumer such as `mlops/DatasetController`, add `nachet-blob==0.1.1`
 to its existing project dependencies and configure its local source:
 
 ```toml

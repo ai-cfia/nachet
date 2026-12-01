@@ -11,7 +11,7 @@ The publisher, registry, migrations, readers and tests belong to MLOps and do no
 import the backend application. The external detector trainer is unchanged; the
 reader is its integration point.
 
-Storage providers come from the standalone `nachet-blob==0.1.0` project in
+Storage providers come from the standalone `nachet-blob==0.1.1` project in
 [`mlops/blob`](../blob/README.md), installed as a local editable dependency.
 Its `blob` module is a temporary copy of `backend/app/blob/`.
 `DatasetController` uses `BlobStorageAdapter`, which delegates to that module's

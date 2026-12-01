@@ -28,16 +28,64 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 self.assertEqual(steps[0][0]["template"], "verify-dataset-release")
                 self.assertEqual(steps[1][0]["template"], "train")
                 self.assertNotIn("continueOn", steps[0][0])
+                self.assertNotIn("download-base-model", templates)
                 preflight = templates["verify-dataset-release"]["container"]
                 train = templates["train"]["container"]
                 self.assertEqual(preflight["image"], train["image"])
-                self.assertIn("--preflight-only", preflight["args"])
+                self.assertEqual(
+                    preflight["command"], ["python", "-m", "training_release"]
+                )
+                self.assertEqual(preflight["args"][:2], ["--kind", kind])
+                self.assertEqual(
+                    set(preflight["args"][2::2]),
+                    {f"--{name}" for name in (*identity, "dataset-container")},
+                )
                 self.assertNotIn("nvidia.com/gpu", str(preflight.get("resources", {})))
                 self.assertEqual(train["resources"]["requests"]["nvidia.com/gpu"], "1")
                 defaults = {
-                    parameter["name"]: parameter["value"]
+                    parameter["name"]: parameter.get("value")
                     for parameter in spec["arguments"]["parameters"]
                 }
+                self.assertEqual(defaults["model-source"], "")
+                self.assertNotIn("model-path", defaults)
+                self.assertNotIn("model-source", steps[0][0]["when"])
+                self.assertEqual(
+                    [mount["mountPath"] for mount in preflight["volumeMounts"]],
+                    ["/tmp"],
+                )
+                temporary_path = next(
+                    env["value"]
+                    for env in train["env"]
+                    if env["name"] == "NACHET_MODEL_TEMP_DIR"
+                )
+                model_mount = next(
+                    mount
+                    for mount in train["volumeMounts"]
+                    if mount["mountPath"] == temporary_path
+                )
+                volumes = {volume["name"]: volume for volume in spec["volumes"]}
+                self.assertEqual(volumes[model_mount["name"]]["emptyDir"], {})
+                dataset_secret = "{{workflow.parameters.dataset-credentials-secret}}"
+                local_args = (
+                    ("train-dir", "validation-dir")
+                    if kind == "classifier"
+                    else ("dataset-config",)
+                )
+                train_args = train["args"]
+                self.assertNotIn("--model-path", train_args)
+                for name in ("model-source", *local_args):
+                    self.assertEqual(
+                        train_args[train_args.index(f"--{name}") + 1],
+                        "{{workflow.parameters." + name + "}}",
+                    )
+                for container in (preflight, train):
+                    self.assertIn(
+                        dataset_secret,
+                        [
+                            source["secretRef"]["name"]
+                            for source in container["envFrom"]
+                        ],
+                    )
                 for name in (*identity, "dataset-container"):
                     self.assertEqual(defaults[name], "")
                     self.assertIn(f"['{name}'] != ''", steps[0][0]["when"])

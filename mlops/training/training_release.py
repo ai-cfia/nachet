@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from argparse import ArgumentParser
 from dataclasses import asdict, dataclass
 from io import BytesIO
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
-    from argparse import ArgumentParser, Namespace
+    from argparse import Namespace
 
     from dataset_release.contract import Split
     from dataset_release.reader import ReleasedDataset
@@ -36,8 +37,6 @@ class ReleaseInput:
             args.expected_manifest_sha256,
         )
         if not any((*identity, args.dataset_container)):
-            if args.preflight_only:
-                raise ValueError("--preflight-only requires a dataset release")
             return None
         if not all(identity):
             raise ValueError(
@@ -77,11 +76,6 @@ def add_release_arguments(parser: ArgumentParser) -> None:
         "--dataset-container",
         default="",
         help="S3 bucket; defaults to DATASET_CONTAINER",
-    )
-    parser.add_argument(
-        "--preflight-only",
-        action="store_true",
-        help="verify the release and its media on CPU, then exit",
     )
 
 
@@ -179,3 +173,23 @@ def stream_media(reader: ReleasedDataset, transform):
         return transform(batch)
 
     return transform_batch
+
+
+def main() -> None:
+    """Verify the published dataset and its media before training."""
+    parser = ArgumentParser(description=main.__doc__)
+    parser.add_argument("--kind", choices=("classifier", "detector"), required=True)
+    add_release_arguments(parser)
+    args = parser.parse_args()
+    try:
+        release = ReleaseInput.from_args(args)
+    except ValueError as error:
+        parser.error(str(error))
+    if release is None:
+        parser.error("A dataset release is required")
+    check_training_release(release, args.kind, verify_media=True)
+    print(f"Verified {release.name}/{release.version} at {release.manifest_sha256}")
+
+
+if __name__ == "__main__":
+    main()

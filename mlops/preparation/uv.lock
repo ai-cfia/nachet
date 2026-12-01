@@ -1095,7 +1095,7 @@ wheels = [
 
 [[package]]
 name = "nachet-blob"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "../blob" }
 dependencies = [
     { name = "azure-storage-blob" },
@@ -1125,7 +1125,7 @@ dev = [
 
 [[package]]
 name = "nachet-preparation"
-version = "1.0.0"
+version = "1.0.1"
 source = { virtual = "." }
 dependencies = [
     { name = "numpy" },

@@ -256,8 +256,8 @@ def execute_training(
             args.resume_checkpoint,
             download=False,
         )
-    command = command_for_resume(output_path, resume_checkpoint)
-
+    if resume_checkpoint is None or args.dry_run:
+        command = command_for_resume(output_path, resume_checkpoint)
     if args.dry_run:
         print(shlex.join(command))
         return 0
@@ -277,7 +277,10 @@ def execute_training(
         # A planned archived checkpoint must not write to its source run until
         # the parent MLflow run's dataset identity has been accepted.
         if resume_checkpoint is not None:
-            resolve_checkpoint(resume_checkpoint.parent, resume_checkpoint.name)
+            resume_checkpoint = resolve_checkpoint(
+                resume_checkpoint.parent, resume_checkpoint.name
+            )
+            command = command_for_resume(output_path, resume_checkpoint)
         mlflow_client, mlflow_run_id = client, run_id
         if release_reference is not None and existing_mlflow_run_id is None:
             from mlflow.entities import Param

@@ -4,13 +4,13 @@ import logging
 import os
 from contextlib import closing
 from pathlib import Path
-from shutil import copyfileobj
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 import boto3
 from blob.exceptions import BlobNotFoundError, BlobStorageError
 from blob.s3.utils.error_handling import ErrorHandler
+from blob.s3.utils.prefix_download import download_prefix
 from blob.validation import (
     CONTROL_CHARS,
     validate_blob_name,
@@ -58,31 +58,12 @@ class PreparationStorage:
 
     def _download_model(self, bucket: str, prefix: str, directory: Path) -> None:
         """Copy an S3 model snapshot into a fresh local directory."""
-        validate_container_name(bucket)
-        pages = self._client.get_paginator("list_objects_v2").paginate(
-            Bucket=bucket, Prefix=prefix
-        )
-        downloaded = False
-        for page in pages:
-            for item in page.get("Contents", []):
-                key = item["Key"]
-                if key.endswith("/"):
-                    continue
-                name = key.removeprefix(prefix)
-                parts = name.split("/")
-                if (
-                    CONTROL_CHARS.intersection(name)
-                    or "\\" in name
-                    or parts[0] == MODEL_RECEIPT
-                    or any(part in {"", ".", ".."} for part in parts)
-                ):
-                    raise BlobStorageError(f"Invalid S3 model key: {key!r}")
-                target = directory.joinpath(*parts)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                response = self._client.get_object(Bucket=bucket, Key=key)
-                with closing(response["Body"]) as body, target.open("wb") as output:
-                    copyfileobj(body, output)
-                downloaded = True
+        try:
+            downloaded = download_prefix(
+                self._client, bucket, prefix, directory, reserved_names=(MODEL_RECEIPT,)
+            )
+        except ValueError as error:
+            raise BlobStorageError(str(error)) from error
         if not downloaded:
             raise BlobStorageError(f"No model files found under s3://{bucket}/{prefix}")
 

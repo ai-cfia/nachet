@@ -139,10 +139,9 @@ def training_parser(
         help="working directory containing the prepared dataset",
     )
     parser.add_argument(
-        "--model-path",
-        type=Path,
-        required=True,
-        help="base model path, relative to --dataset-root or absolute",
+        "--model-source",
+        default="",
+        help="S3 base model URI, required for fresh training or a checkpoint missing model files",
     )
     parser.add_argument(
         "--run-profile",
