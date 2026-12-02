@@ -228,9 +228,13 @@ class ReleaseWorkflowTest(unittest.TestCase):
             trainer_env,
         )
         stage = self.export_templates["export"]["initContainers"][0]
-        self.run_container({"container": stage}, parameters, MLOPS / "training", trainer_env)
+        self.run_container(
+            {"container": stage}, parameters, MLOPS / "training", trainer_env
+        )
         staged = self.root / "checkpoint/checkpoint-1/model.safetensors"
-        self.assertEqual(staged.read_bytes(), (checkpoint / "model.safetensors").read_bytes())
+        self.assertEqual(
+            staged.read_bytes(), (checkpoint / "model.safetensors").read_bytes()
+        )
         self.run_container(
             self.export_templates["export"], parameters, MLOPS / "export", export_env
         )

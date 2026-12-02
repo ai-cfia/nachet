@@ -65,7 +65,9 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                     if mount["mountPath"] == temporary_path
                 )
                 volumes = {volume["name"]: volume for volume in spec["volumes"]}
-                self.assertEqual(volumes[model_mount["name"]]["emptyDir"]["medium"], "Memory")
+                self.assertEqual(
+                    volumes[model_mount["name"]]["emptyDir"]["medium"], "Memory"
+                )
                 dataset_secret = "{{workflow.parameters.dataset-credentials-secret}}"
                 local_args = (
                     ("train-dir", "validation-dir")

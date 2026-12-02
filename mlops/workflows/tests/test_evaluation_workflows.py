@@ -161,9 +161,10 @@ class EvaluationWorkflowTests(unittest.TestCase):
         evaluation_python = Path(
             os.environ.get(f"NACHET_{kind.upper()}_PYTHON", sys.executable)
         )
-        command[0] = str(evaluation_python)
         for old, new in replacements.items():
             command = [arg.replace(old, new) for arg in command]
+        # The CI interpreter path can itself contain /work/.
+        command[0] = str(evaluation_python)
         self.assertNotIn("{{", " ".join(command))
         env = dict(
             os.environ,
