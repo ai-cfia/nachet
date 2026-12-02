@@ -14,9 +14,11 @@ spec:
     parameters:
       - name: model-kind
         enum: [classifier, detector]
-        description: Training storage layout containing the selected checkpoint.
+        description: Model type for the selected checkpoint.
+      - name: mlflow-run-id
+        description: MLflow run containing the selected checkpoint archive.
       - name: training-run
-        description: Training run containing the selected checkpoint.
+        description: Name of the training workflow that produced the checkpoint.
       - name: checkpoint
         description: Checkpoint directory selected after reviewing evaluation.
       - name: quantize
@@ -28,27 +30,20 @@ spec:
       inputs:
         parameters:
           - name: model-kind
+          - name: mlflow-run-id
           - name: training-run
           - name: checkpoint
           - name: quantize
             default: "false"
       steps:
-        - - name: restore-checkpoint
-            template: restore-checkpoint
-            arguments:
-              parameters:
-                - name: model-kind
-                  value: "{{inputs.parameters.model-kind}}"
-                - name: training-run
-                  value: "{{inputs.parameters.training-run}}"
-                - name: checkpoint
-                  value: "{{inputs.parameters.checkpoint}}"
         - - name: export
             template: export
             arguments:
               parameters:
                 - name: model-kind
                   value: "{{inputs.parameters.model-kind}}"
+                - name: mlflow-run-id
+                  value: "{{inputs.parameters.mlflow-run-id}}"
                 - name: training-run
                   value: "{{inputs.parameters.training-run}}"
                 - name: checkpoint
@@ -62,54 +57,49 @@ spec:
               parameters:
                 - name: model-kind
                   value: "{{inputs.parameters.model-kind}}"
+                - name: mlflow-run-id
+                  value: "{{inputs.parameters.mlflow-run-id}}"
                 - name: training-run
                   value: "{{inputs.parameters.training-run}}"
                 - name: checkpoint
                   value: "{{inputs.parameters.checkpoint}}"
 
-    - name: restore-checkpoint
-      inputs:
-        parameters:
-          - name: model-kind
-          - name: training-run
-          - name: checkpoint
-      container:
-        image: "ghcr.io/ai-cfia/nachet-{{inputs.parameters.model-kind}}-trainer:main"
-        imagePullPolicy: Always
-        command: [python, -m, checkpoints]
-        args:
-          - --runs-root
-          - /runs
-          - --run-id
-          - "{{inputs.parameters.training-run}}"
-          - restore
-          - --checkpoint
-          - "{{inputs.parameters.checkpoint}}"
-        envFrom:
-          - secretRef:
-              name: nachet-training-s3
-        resources:
-          requests: {cpu: "1", memory: 1Gi}
-          limits: {cpu: "2", memory: 2Gi}
-        securityContext:
-          allowPrivilegeEscalation: false
-          capabilities:
-            drop: [ALL]
-          readOnlyRootFilesystem: true
-        volumeMounts:
-          - name: training-storage
-            mountPath: /runs
-            subPath: "nachet/{{inputs.parameters.model-kind}}-training/runs"
-          - name: tmp
-            mountPath: /tmp
-
     - name: export
       inputs:
         parameters:
           - name: model-kind
+          - name: mlflow-run-id
           - name: training-run
           - name: checkpoint
           - name: quantize
+      initContainers:
+        - name: stage-checkpoint
+          image: "ghcr.io/ai-cfia/nachet-{{inputs.parameters.model-kind}}-trainer:main"
+          imagePullPolicy: Always
+          command: [python, -m, checkpoints]
+          args:
+            - --run-id
+            - "{{inputs.parameters.training-run}}"
+            - --mlflow-run-id
+            - "{{inputs.parameters.mlflow-run-id}}"
+            - stage
+            - --checkpoint
+            - "{{inputs.parameters.checkpoint}}"
+            - --destination
+            - "/checkpoint/{{inputs.parameters.checkpoint}}"
+          envFrom:
+            - secretRef:
+                name: nachet-training-s3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: checkpoint
+              mountPath: /checkpoint
+            - name: tmp
+              mountPath: /tmp
       container:
         image: ghcr.io/ai-cfia/nachet-export:main
         imagePullPolicy: Always
@@ -121,7 +111,7 @@ spec:
             fi
             exec python export_model.py --checkpoint "$1" --output "$2"
           - export
-          - "/runs/{{inputs.parameters.training-run}}/trainer-output/{{inputs.parameters.checkpoint}}"
+          - "/checkpoint/{{inputs.parameters.checkpoint}}"
           - "/exports/{{workflow.name}}"
           - "{{inputs.parameters.quantize}}"
         resources:
@@ -137,9 +127,8 @@ spec:
             drop: [ALL]
           readOnlyRootFilesystem: true
         volumeMounts:
-          - name: training-storage
-            mountPath: /runs
-            subPath: "nachet/{{inputs.parameters.model-kind}}-training/runs"
+          - name: checkpoint
+            mountPath: /checkpoint
             readOnly: true
           - name: training-storage
             mountPath: /exports
@@ -151,8 +140,37 @@ spec:
       inputs:
         parameters:
           - name: model-kind
+          - name: mlflow-run-id
           - name: training-run
           - name: checkpoint
+      initContainers:
+        - name: stage-checkpoint
+          image: "ghcr.io/ai-cfia/nachet-{{inputs.parameters.model-kind}}-trainer:main"
+          imagePullPolicy: Always
+          command: [python, -m, checkpoints]
+          args:
+            - --run-id
+            - "{{inputs.parameters.training-run}}"
+            - --mlflow-run-id
+            - "{{inputs.parameters.mlflow-run-id}}"
+            - stage
+            - --checkpoint
+            - "{{inputs.parameters.checkpoint}}"
+            - --destination
+            - "/checkpoint/{{inputs.parameters.checkpoint}}"
+          envFrom:
+            - secretRef:
+                name: nachet-training-s3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: checkpoint
+              mountPath: /checkpoint
+            - name: tmp
+              mountPath: /tmp
       container:
         image: ghcr.io/ai-cfia/nachet-export:main
         imagePullPolicy: Always
@@ -162,7 +180,7 @@ spec:
           - --onnx
           - "/exports/{{workflow.name}}/onnx-fp32/model.onnx"
           - --checkpoint
-          - "/runs/{{inputs.parameters.training-run}}/trainer-output/{{inputs.parameters.checkpoint}}"
+          - "/checkpoint/{{inputs.parameters.checkpoint}}"
           - --output
           - "/exports/{{workflow.name}}/browser"
         resources:
@@ -178,9 +196,8 @@ spec:
             drop: [ALL]
           readOnlyRootFilesystem: true
         volumeMounts:
-          - name: training-storage
-            mountPath: /runs
-            subPath: "nachet/{{inputs.parameters.model-kind}}-training/runs"
+          - name: checkpoint
+            mountPath: /checkpoint
             readOnly: true
           - name: training-storage
             mountPath: /exports
@@ -199,3 +216,7 @@ spec:
         claimName: nachet-training-workspace-pvc
     - name: tmp
       emptyDir: {}
+    - name: checkpoint
+      emptyDir:
+        medium: Memory
+        sizeLimit: 8Gi

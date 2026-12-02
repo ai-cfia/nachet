@@ -26,7 +26,8 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 templates = {item["name"]: item for item in spec["templates"]}
                 steps = templates[spec["entrypoint"]]["steps"]
                 self.assertEqual(steps[0][0]["template"], "verify-dataset-release")
-                self.assertEqual(steps[1][0]["template"], "train")
+                self.assertEqual(steps[1][0]["template"], "initialize-run")
+                self.assertEqual(steps[2][0]["template"], "train")
                 self.assertNotIn("continueOn", steps[0][0])
                 self.assertNotIn("download-base-model", templates)
                 preflight = templates["verify-dataset-release"]["container"]
@@ -64,7 +65,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                     if mount["mountPath"] == temporary_path
                 )
                 volumes = {volume["name"]: volume for volume in spec["volumes"]}
-                self.assertEqual(volumes[model_mount["name"]]["emptyDir"], {})
+                self.assertEqual(volumes[model_mount["name"]]["emptyDir"]["medium"], "Memory")
                 dataset_secret = "{{workflow.parameters.dataset-credentials-secret}}"
                 local_args = (
                     ("train-dir", "validation-dir")

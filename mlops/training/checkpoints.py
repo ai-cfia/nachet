@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import nullcontext
 import json
 import logging
 import os
 import re
 import shutil
+from contextlib import nullcontext
 from pathlib import Path
 
-from filelock import FileLock
 import mlflow
+from filelock import FileLock
 from transformers import TrainerCallback
 from transformers.utils import ENV_VARS_TRUE_VALUES
 
@@ -69,26 +69,31 @@ def list_checkpoints(trainer_output: Path) -> list[str]:
     return sorted(names, key=lambda name: int(name.split("-")[1]))
 
 
-def archived_checkpoints(run_root: Path) -> dict[str, str]:
-    """Find native MLflow checkpoint models from this workflow's attempts."""
-    run_id_file = run_root / "mlflow-run-id"
-    if not run_id_file.is_file():
-        return {}
-
+def archived_checkpoints_for_run(
+    mlflow_run_id: str, training_run: str
+) -> dict[str, str]:
+    """Find ready checkpoint archives produced by one training workflow."""
     client = mlflow.MlflowClient()
-    parent = client.get_run(run_id_file.read_text().strip())
-    # One child run per attempt: a workflow's retries fit in the default page.
-    runs = [parent, *client.search_runs(
-        [parent.info.experiment_id],
-        filter_string=f"tags.`mlflow.parentRunId` = '{parent.info.run_id}'",
-    )]
-
-    # A continuation shares its parent MLflow run with the source workflow.
-    # Scope archives to this workflow, allowing the PVC to have another mount root.
+    parent = client.get_run(mlflow_run_id)
+    # Trainer autologging creates one child run per attempt.
+    runs = [parent]
+    token = None
+    while True:
+        page = client.search_runs(
+            [parent.info.experiment_id],
+            filter_string=f"tags.`mlflow.parentRunId` = '{parent.info.run_id}'",
+            page_token=token,
+        )
+        runs.extend(page)
+        token = page.token
+        if not token:
+            break
+    # Parent runs can be shared by continuations, and each can save checkpoint-N.
     sources = [
-        run.info.run_id for run in runs
+        run.info.run_id
+        for run in runs
         if Path(run.data.params.get("output_dir", "")).parts[-2:]
-        == (run_root.name, "trainer-output")
+        == (training_run, "trainer-output")
     ]
     if not sources:
         return {}
@@ -115,6 +120,16 @@ def archived_checkpoints(run_root: Path) -> dict[str, str]:
         if not token:
             break
     return {name: model.model_id for name, model in models.items()}
+
+
+def archived_checkpoints(run_root: Path) -> dict[str, str]:
+    """Find checkpoint archives for the MLflow run recorded in ``run_root``."""
+    run_id_file = run_root / "mlflow-run-id"
+    if not run_id_file.is_file():
+        return {}
+    return archived_checkpoints_for_run(
+        run_id_file.read_text(encoding="utf-8").strip(), run_root.name
+    )
 
 
 def resolve_checkpoint(
@@ -215,8 +230,17 @@ def parse_checkpoint_options(value: str) -> list[str]:
 
 
 def write_options(args: argparse.Namespace) -> int:
-    trainer_output = resolve_trainer_output(args.runs_root, args.run_id)
-    options = {"enum": list_checkpoints(trainer_output)}
+    if args.mlflow_run_id is None:
+        trainer_output = resolve_trainer_output(args.runs_root, args.run_id)
+        checkpoints = list_checkpoints(trainer_output)
+    else:
+        checkpoints = sorted(
+            archived_checkpoints_for_run(args.mlflow_run_id, args.run_id),
+            key=lambda name: int(name.split("-")[1]),
+        )
+        if not checkpoints:
+            raise FileNotFoundError("no checkpoint archives are available in MLflow")
+    options = {"enum": checkpoints}
     args.output.write_text(json.dumps(options) + "\n", encoding="utf-8")
     # Optional dropdowns include none so users can leave them unused.
     if args.optional_output is not None:
@@ -244,18 +268,26 @@ def validate_selection(args: argparse.Namespace) -> int:
             f"select one to {MAX_CHECKPOINT_SELECTIONS} distinct checkpoints"
         )
 
-    # Recheck after the pause and restore only the selected archived checkpoints.
-    trainer_output = resolve_trainer_output(args.runs_root, args.run_id)
     for name in selected:
         if name not in available:
             raise ValueError(f"unknown checkpoint selection: {name}")
-    archives = (
-        archived_checkpoints(trainer_output.parent)
-        if any(not checkpoint_is_complete(trainer_output / name) for name in selected)
-        else {}
-    )
-    for name in selected:
-        resolve_checkpoint(trainer_output, name, archives=archives)
+    if args.mlflow_run_id is None:
+        # Recheck after the pause and restore only selected archived checkpoints.
+        trainer_output = resolve_trainer_output(args.runs_root, args.run_id)
+        archives = (
+            archived_checkpoints(trainer_output.parent)
+            if any(not checkpoint_is_complete(trainer_output / name) for name in selected)
+            else {}
+        )
+        for name in selected:
+            resolve_checkpoint(trainer_output, name, archives=archives)
+    else:
+        archives = archived_checkpoints_for_run(args.mlflow_run_id, args.run_id)
+        for name in selected:
+            if name not in archives:
+                raise FileNotFoundError(
+                    f"checkpoint {name} is no longer available in MLflow"
+                )
 
     args.output.write_text(json.dumps(selected) + "\n", encoding="utf-8")
     print(json.dumps({"selected_checkpoints": selected}))
@@ -268,10 +300,21 @@ def restore(args: argparse.Namespace) -> int:
     return 0
 
 
+def stage(args: argparse.Namespace) -> int:
+    """Download one checkpoint archive to pod-local temporary storage."""
+    destination = args.destination
+    if destination.name != args.checkpoint:
+        raise ValueError("destination directory name must match --checkpoint")
+    archives = archived_checkpoints_for_run(args.mlflow_run_id, args.run_id)
+    resolve_checkpoint(destination.parent, args.checkpoint, archives=archives)
+    return 0
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs-root", type=Path, default=Path("/runs"))
-    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--run-id", required=True, help="checkpoint-producing training workflow")
+    parser.add_argument("--mlflow-run-id")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     list_parser = subparsers.add_parser("list")
@@ -288,7 +331,15 @@ def parse_args() -> argparse.Namespace:
     restore_parser = subparsers.add_parser("restore")
     restore_parser.add_argument("--checkpoint", required=True)
     restore_parser.set_defaults(handler=restore)
-    return parser.parse_args()
+
+    stage_parser = subparsers.add_parser("stage")
+    stage_parser.add_argument("--checkpoint", required=True)
+    stage_parser.add_argument("--destination", required=True, type=Path)
+    stage_parser.set_defaults(handler=stage)
+    args = parser.parse_args()
+    if args.command == "stage" and args.mlflow_run_id is None:
+        parser.error("stage requires --mlflow-run-id")
+    return args
 
 
 def main() -> int:

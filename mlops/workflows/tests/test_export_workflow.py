@@ -22,7 +22,7 @@ class ExportWorkflowTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.checkpoint = self.root / "runs/training/trainer-output/checkpoint-1"
+        self.checkpoint = self.root / "checkpoint/checkpoint-1"
         self.spec = yaml.safe_load(
             (MLOPS / "workflows/model-export-workflow-template.yaml").read_text()
         )["spec"]
@@ -30,26 +30,19 @@ class ExportWorkflowTest(unittest.TestCase):
         torch.set_num_threads(1)
         torch.manual_seed(42)
 
-    def run_step(self, name, quantize, kind=None):
+    def run_step(self, name, quantize):
         container = self.templates[name]["container"]
         command = [*container["command"], *container["args"]]
         replacements = {
-            "/runs/": str(self.root / "runs") + "/",
+            "/checkpoint/": str(self.root / "checkpoint") + "/",
             "/exports/": str(self.root / "exports") + "/",
-            "{{inputs.parameters.training-run}}": "training",
             "{{inputs.parameters.checkpoint}}": "checkpoint-1",
             "{{inputs.parameters.quantize}}": str(quantize).lower(),
             "{{workflow.name}}": "export-int8" if quantize else "export-fp32",
         }
         for old, new in replacements.items():
             command = [argument.replace(old, new) for argument in command]
-        command = [
-            str(self.root / "runs") if arg == "/runs" else arg for arg in command
-        ]
         env = dict(os.environ, HF_HUB_OFFLINE="1")
-        if name == "restore-checkpoint":
-            command[0] = os.environ.get(f"NACHET_{kind.upper()}_PYTHON", sys.executable)
-            env["PYTHONPATH"] = str(MLOPS / "training")
         env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]
         process = subprocess.run(
             command,
@@ -74,7 +67,6 @@ class ExportWorkflowTest(unittest.TestCase):
             "training_args.bin",
         ):
             (self.checkpoint / name).touch()
-        self.run_step("restore-checkpoint", quantize, kind)
         self.run_step("export", quantize)
         output = self.root / "exports" / ("export-int8" if quantize else "export-fp32")
         session = ort.InferenceSession(
@@ -111,7 +103,7 @@ class ExportWorkflowTest(unittest.TestCase):
         model = save_tiny_swin(self.checkpoint)
         pixels = torch.rand(1, 3, 32, 32)
         steps = self.templates["export-model"]["steps"]
-        self.assertEqual(steps[0][0]["template"], "restore-checkpoint")
+        self.assertEqual(steps[0][0]["template"], "export")
         step = next(
             step
             for group in steps

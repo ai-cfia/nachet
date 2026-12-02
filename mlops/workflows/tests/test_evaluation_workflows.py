@@ -67,7 +67,7 @@ class EvaluationWorkflowTests(unittest.TestCase):
 
         inputs = root / "inputs"
         inputs.mkdir()
-        checkpoint = root / "runs/smoke/trainer-output/checkpoint-1"
+        checkpoint = root / "checkpoint/checkpoint-1"
         if kind == "classifier":
             model = SwinForImageClassification(
                 SwinConfig(
@@ -153,7 +153,8 @@ class EvaluationWorkflowTests(unittest.TestCase):
             "{{inputs.parameters.checkpoint}}": "checkpoint-1",
             "{{workflow.name}}": "smoke",
             "{{workflow.parameters." + parameter + "}}": external,
-            "/runs/": str(root / "runs") + "/",
+            "/checkpoint/": str(root / "checkpoint") + "/",
+            "/work/": str(root / "work") + "/",
             "/inputs/": str(inputs) + "/",
         }
         command = [*container["command"], *container["args"]]
@@ -187,7 +188,7 @@ class EvaluationWorkflowTests(unittest.TestCase):
         self.assertEqual(child.info.status, "FINISHED")
         self.assertEqual(child.data.tags["mlflow.parentRunId"], parent.info.run_id)
         self.assertEqual(client.get_run(parent.info.run_id).info.status, "FINISHED")
-        reports = root / "runs/smoke/evaluation/checkpoint-1/reports"
+        reports = root / "work/smoke/evaluation/reports"
         files = [path for path in reports.rglob("*") if path.is_file()]
         self.assertTrue(any(path.suffix == ".png" for path in files))
         self.assertTrue(any(path.suffix == ".json" for path in files))

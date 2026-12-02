@@ -49,25 +49,23 @@ Leave the release parameters empty to use the existing PVC dataset inputs.
 
 ## Training checkpoints
 
-Both trainers save full resume checkpoints to the shared training PVC each
-epoch and upload them through the existing MLflow integration. The full
+Both trainers save full resume checkpoints to pod-local RAM each epoch
+and upload them through the existing MLflow integration. The full
 profile keeps the two most recent checkpoints locally; the smoke profile keeps
 one. `checkpoint-retention` can override this count.
 
 The review dropdown includes successfully archived checkpoints from that
-workflow's MLflow attempts, even after local rotation removes them. Selecting
-an older checkpoint downloads it before evaluation. Resume and standalone
-export can restore missing checkpoints too. Keep the run's `mlflow-run-id`
-file and its `trainer-output` directory, which may be empty, so those
-operations can find its archives. Failed uploads are excluded
-from the archive list, and failed downloads do not create selectable local
-checkpoint directories. Existing local checkpoints remain usable. A restore
-replaces an incomplete local checkpoint with its READY archive.
+workflow's MLflow attempts, even after local rotation removes them. Evaluation,
+export, and release download the selected archive into their own pod.
+Standalone export takes the MLflow parent run ID, the producing workflow
+name (`training-run`), and the checkpoint name.
 
-Before a retry starts training, `RecoverCheckpointArchives` uploads complete
-local saves that have no READY archive. If recovery fails, the attempt stops
-before Trainer can save or rotate again. New saves still use the native
-MLflow callback and Trainer's normal retention.
+To continue training, set `resume-mlflow-run-id` and choose a
+`resume-checkpoint` by name or use `latest`. Set `resume-training-run` to the
+workflow that produced the checkpoint if it differs from the MLflow parent
+run name. Use the same pinned dataset release as the source run. Retries
+prefer the newest archived checkpoint from the current workflow. Checkpoints
+that were only saved locally are unavailable after the pod is removed.
 
 Local completeness is derived from the checkpoint's files. MLflow's READY
 status identifies available archives; there is no second persisted status
@@ -75,18 +73,11 @@ file. Each checkpoint restore has one lock owner, downloads
 into staging and publishes the complete folder with an atomic rename. A retry
 clears staging left by a killed owner before downloading again.
 
-Run standalone export after source training stops: the restore lock does not
-protect files from an active Trainer's retention. The existing `latest`
-selection prefers a complete local checkpoint; it searches for the newest
-READY archive only when no complete local checkpoint is present. If newer
-local checkpoints are gone and an older one was restored, name the
-checkpoint to resume from instead of using `latest`.
-
-To restore one checkpoint explicitly with the trainer runtime:
+To stage one checkpoint from MLflow with the trainer runtime:
 
 ```bash
-python -m checkpoints --runs-root /runs --run-id <training-workflow> \
-  restore --checkpoint checkpoint-<step>
+python -m checkpoints --mlflow-run-id <parent-run-id> --run-id <training-workflow> \
+  stage --checkpoint checkpoint-<step> --destination /tmp/checkpoint-<step>
 ```
 
 Saving stays enabled because training needs model weights, optimizer,

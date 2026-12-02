@@ -51,6 +51,8 @@ spec:
                   value: "{{inputs.parameters.model-kind}}"
                 - name: training-run
                   value: "{{inputs.parameters.training-run}}"
+                - name: mlflow-run-id
+                  value: "{{inputs.parameters.mlflow-run-id}}"
                 - name: checkpoints
                   value: "{{inputs.parameters.checkpoints}}"
                 - name: checkpoint
@@ -64,14 +66,14 @@ spec:
                   value: "{{inputs.parameters.model-kind}}"
                 - name: training-run
                   value: "{{inputs.parameters.training-run}}"
+                - name: mlflow-run-id
+                  value: "{{inputs.parameters.mlflow-run-id}}"
                 - name: checkpoint
                   value: "{{steps.choose-checkpoint.outputs.parameters.checkpoint}}"
                 - name: quantize
                   value: "{{steps.choose-checkpoint.outputs.parameters.quantize}}"
                 - name: device
                   value: "{{steps.choose-checkpoint.outputs.parameters.device}}"
-                - name: mlflow-run-id
-                  value: "{{inputs.parameters.mlflow-run-id}}"
                 - name: validation-input
                   value: "{{inputs.parameters.validation-input}}"
                 - name: gpu-node
@@ -108,6 +110,7 @@ spec:
         parameters:
           - name: model-kind
           - name: training-run
+          - name: mlflow-run-id
           - name: checkpoints
           - name: checkpoint
       container:
@@ -115,10 +118,10 @@ spec:
         imagePullPolicy: Always
         command: [python, -m, checkpoints]
         args:
-          - --runs-root
-          - /runs
           - --run-id
           - "{{inputs.parameters.training-run}}"
+          - --mlflow-run-id
+          - "{{inputs.parameters.mlflow-run-id}}"
           - validate-selection
           - --checkpoint-options
           - "{{=toJson({'enum': jsonpath(inputs.parameters.checkpoints, '$')})}}"
@@ -135,9 +138,6 @@ spec:
             drop: [ALL]
           readOnlyRootFilesystem: true
         volumeMounts:
-          - name: training-storage
-            mountPath: /runs
-            subPath: "nachet/{{inputs.parameters.model-kind}}-training/runs"
           - name: tmp
             mountPath: /tmp
 
@@ -163,6 +163,8 @@ spec:
                   value: "{{inputs.parameters.model-kind}}"
                 - name: training-run
                   value: "{{inputs.parameters.training-run}}"
+                - name: mlflow-run-id
+                  value: "{{inputs.parameters.mlflow-run-id}}"
                 - name: checkpoint
                   value: "{{inputs.parameters.checkpoint}}"
                 - name: quantize
@@ -248,6 +250,8 @@ spec:
                   value: "{{inputs.parameters.training-run}}"
                 - name: checkpoint
                   value: "{{inputs.parameters.checkpoint}}"
+                - name: mlflow-run-id
+                  value: "{{inputs.parameters.mlflow-run-id}}"
                 - name: browser
                   value: "false"
                 - name: quantize
@@ -267,6 +271,8 @@ spec:
                   value: "{{inputs.parameters.training-run}}"
                 - name: checkpoint
                   value: "{{inputs.parameters.checkpoint}}"
+                - name: mlflow-run-id
+                  value: "{{inputs.parameters.mlflow-run-id}}"
                 - name: browser
                   value: "true"
                 - name: quantize
@@ -296,6 +302,34 @@ spec:
           - name: nachet-training-{{inputs.parameters.gpu-node}}
       nodeSelector:
         kubernetes.io/hostname: "{{inputs.parameters.gpu-node}}"
+      initContainers:
+        - name: stage-checkpoint
+          image: "ghcr.io/ai-cfia/nachet-{{inputs.parameters.model-kind}}-trainer:main"
+          imagePullPolicy: Always
+          command: [python, -m, checkpoints]
+          args:
+            - --run-id
+            - "{{inputs.parameters.training-run}}"
+            - --mlflow-run-id
+            - "{{inputs.parameters.mlflow-run-id}}"
+            - stage
+            - --checkpoint
+            - "{{inputs.parameters.checkpoint}}"
+            - --destination
+            - "/checkpoint/{{inputs.parameters.checkpoint}}"
+          envFrom:
+            - secretRef:
+                name: nachet-training-s3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: checkpoint
+              mountPath: /checkpoint
+            - name: tmp
+              mountPath: /tmp
       podSpecPatch: >-
         {"containers":[{"name":"main","resources":{
         "requests":{"nvidia.com/gpu":"{{=inputs.parameters.device == 'cuda' ? '1' : '0'}}"},
@@ -322,7 +356,7 @@ spec:
               --output-dir "$RELEASE_EVALUATION_DIR" -- "$@"
           - evaluate
           - "{{inputs.parameters.model-kind}}"
-          - "/runs/{{inputs.parameters.training-run}}/trainer-output/{{inputs.parameters.checkpoint}}"
+          - "/checkpoint/{{inputs.parameters.checkpoint}}"
           - "/inputs/{{inputs.parameters.validation-input}}"
           - "/exports/{{workflow.name}}/evaluation/{{inputs.parameters.variant}}/reports"
           - "/exports/{{workflow.name}}/{{inputs.parameters.onnx-file}}"
@@ -357,9 +391,8 @@ spec:
             mountPath: /inputs
             subPath: "nachet/{{inputs.parameters.model-kind}}-training/inputs"
             readOnly: true
-          - name: training-storage
-            mountPath: /runs
-            subPath: "nachet/{{inputs.parameters.model-kind}}-training/runs"
+          - name: checkpoint
+            mountPath: /checkpoint
             readOnly: true
           - name: training-storage
             mountPath: /exports
@@ -413,10 +446,39 @@ spec:
           - name: model-kind
           - name: training-run
           - name: checkpoint
+          - name: mlflow-run-id
           - name: browser
           - name: quantize
           - name: repo-id
           - name: model-card
+      initContainers:
+        - name: stage-checkpoint
+          image: "ghcr.io/ai-cfia/nachet-{{inputs.parameters.model-kind}}-trainer:main"
+          imagePullPolicy: Always
+          command: [python, -m, checkpoints]
+          args:
+            - --run-id
+            - "{{inputs.parameters.training-run}}"
+            - --mlflow-run-id
+            - "{{inputs.parameters.mlflow-run-id}}"
+            - stage
+            - --checkpoint
+            - "{{inputs.parameters.checkpoint}}"
+            - --destination
+            - "/checkpoint/{{inputs.parameters.checkpoint}}"
+          envFrom:
+            - secretRef:
+                name: nachet-training-s3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: checkpoint
+              mountPath: /checkpoint
+            - name: tmp
+              mountPath: /tmp
       container:
         image: ghcr.io/ai-cfia/nachet-export:main
         imagePullPolicy: Always
@@ -438,7 +500,7 @@ spec:
             fi
             exec "$@"
           - publish
-          - "/runs/{{inputs.parameters.training-run}}/trainer-output/{{inputs.parameters.checkpoint}}"
+          - "/checkpoint/{{inputs.parameters.checkpoint}}"
           - "/exports/{{workflow.name}}"
           - "/inputs/{{inputs.parameters.model-card}}"
           - "{{inputs.parameters.repo-id}}"
@@ -473,9 +535,8 @@ spec:
             mountPath: /inputs
             subPath: "nachet/{{inputs.parameters.model-kind}}-training/inputs"
             readOnly: true
-          - name: training-storage
-            mountPath: /runs
-            subPath: "nachet/{{inputs.parameters.model-kind}}-training/runs"
+          - name: checkpoint
+            mountPath: /checkpoint
             readOnly: true
           - name: training-storage
             mountPath: /exports
@@ -490,11 +551,16 @@ spec:
     seccompProfile:
       type: RuntimeDefault
   volumes:
-    # PVC handoffs are provisional until RAM/blob staging is agreed.
     - name: training-storage
       persistentVolumeClaim:
         claimName: nachet-training-workspace-pvc
     - name: scratch
-      emptyDir: {}
+      emptyDir:
+        medium: Memory
+        sizeLimit: 8Gi
     - name: tmp
       emptyDir: {}
+    - name: checkpoint
+      emptyDir:
+        medium: Memory
+        sizeLimit: 8Gi

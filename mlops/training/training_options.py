@@ -187,6 +187,21 @@ def training_parser(
         help="earlier training run whose checkpoint and MLflow run should resume",
     )
     parser.add_argument(
+        "--resume-mlflow-run-id",
+        default=None,
+        help="MLflow parent run whose checkpoint should resume",
+    )
+    parser.add_argument(
+        "--resume-training-run",
+        default=None,
+        help="checkpoint-producing workflow, defaulting to the MLflow parent run name",
+    )
+    parser.add_argument(
+        "--mlflow-run-id",
+        default=None,
+        help=argparse.SUPPRESS,
+    )
+    parser.add_argument(
         "--resume-checkpoint",
         default="latest",
         help="checkpoint-<step> below --resume-run-id, or latest",
