@@ -34,6 +34,80 @@ MODEL_SOURCE = "s3://test-model-bucket/fixtures/checkpoint/"
 
 
 class RunTrainingTest(unittest.TestCase):
+    def remote_args(self) -> Namespace:
+        return Namespace(
+            run_id="test-run", runs_root=self.runs, dataset_root=self.dataset,
+            mlflow_run_id="parent", resume_mlflow_run_id="parent",
+            resume_training_run=None, resume_checkpoint="checkpoint-40",
+            dry_run=False,
+        )
+
+    def test_remote_retry_prefers_current_workflow_checkpoint(self):
+        client = Mock()
+        client.get_run.return_value = SimpleNamespace(
+            info=SimpleNamespace(experiment_id="experiment", run_name="source"),
+            data=SimpleNamespace(params={}),
+        )
+        command = Mock(return_value=["train"])
+        args = self.remote_args()
+        with (
+            patch.dict(os.environ, {"MLFLOW_PUBLIC_URL": "https://mlflow.test"}),
+            patch("training_runtime.validate_runtime"),
+            patch("training_runtime.get_or_create_mlflow_run", return_value=(client, "parent")),
+            patch("training_runtime.archived_checkpoints_for_run") as archives,
+            patch("training_runtime.resolve_checkpoint") as restore,
+            patch("training_runtime.run_and_tee", return_value=0),
+        ):
+            archives.side_effect = lambda _parent, workflow: {
+                "test-run": {"checkpoint-60": "m-current"},
+                "source": {"checkpoint-40": "m-source"},
+            }[workflow]
+            restore.side_effect = lambda directory, name, **_: directory / name
+            self.assertEqual(execute_training(args, command), 0)
+            archives.assert_called_once_with("parent", "test-run")
+            self.assertEqual(command.call_args.args[1].name, "checkpoint-60")
+
+            archives.reset_mock()
+            archives.side_effect = lambda _parent, workflow: {
+                "test-run": {},
+                "source": {"checkpoint-40": "m-source", "checkpoint-50": "m-other"},
+            }[workflow]
+            args.mlflow_run_id = None  # Standalone CLI only supplies the public flag.
+            self.assertEqual(execute_training(args, command), 0)
+            self.assertEqual(
+                command.call_args.args[1],
+                self.runs / "test-run/resume/checkpoint-40",
+            )
+
+    def test_remote_resume_rejects_dataset_changes_before_restoring(self):
+        release = {"dataset_release_id": "pinned", "dataset_manifest_sha256": "abc"}
+        cases = (
+            ("parent", release, None),
+            ("parent", {}, release),
+            ("parent", release, {**release, "dataset_manifest_sha256": "different"}),
+            (None, {"dataset_input_mode": "pvc"}, release),
+        )
+        for source, existing, requested in cases:
+            with self.subTest(source=source, existing=existing, requested=requested):
+                client = Mock()
+                client.get_run.return_value = SimpleNamespace(
+                    data=SimpleNamespace(params=existing)
+                )
+                with (
+                    patch.dict(os.environ, {"MLFLOW_PUBLIC_URL": "https://mlflow.test"}),
+                    patch("training_runtime.validate_runtime"),
+                    patch("training_runtime.get_or_create_mlflow_run", return_value=(client, "parent")),
+                    patch("training_runtime.archived_checkpoints_for_run") as archives,
+                ):
+                    args = self.remote_args()
+                    args.resume_mlflow_run_id = source
+                    with self.assertRaisesRegex(ValueError, "Training data release differs"):
+                        execute_training(args, Mock(), release_reference=requested)
+                    archives.assert_not_called()
+                    client.log_batch.assert_not_called()
+                    client.log_param.assert_not_called()
+                    client.update_run.assert_not_called()
+
     def test_relative_paths_remain_absolute_in_trainer_command(self):
         result = subprocess.run(
             [

@@ -26,11 +26,11 @@ Set `dataset-credentials-secret` to use another Secret. The Secret needs
 `DATASET_DATABASE_URL`, `DATASET_REGISTRY_SCHEMA` for a non-default PostgreSQL
 schema, and S3 read credentials. For Ceph, use the dataset-specific
 `S3_ENDPOINT_URL`, `S3_ACCESS_KEY`, and `S3_SECRET_KEY` settings. Grant read
-access to the release registry and the bucket's release objects. Training uses
-its existing PVC for checkpoints and optional external evaluation inputs.
+access to the release registry and the bucket's release objects. The PVC
+still holds optional external evaluation inputs and release exports.
 
 Set `model-source` to an `s3://bucket/prefix/` model snapshot URI to download
-the base model into the training pod's disk-backed scratch volume. Use the
+the base model into the training pod's RAM-backed scratch volume. Use the
 dataset secret's `S3_ACCESS_KEY` and `S3_SECRET_KEY` with list and read access
 to the model prefix. The training launcher downloads the files and removes
 them when it exits. A resume uses the checkpoint's own model files when it
@@ -47,27 +47,43 @@ record `dataset_name`, `dataset_version`, and `dataset_manifest_sha256`.
 
 Leave the release parameters empty to use the existing PVC dataset inputs.
 
+## Pin workflow images
+
+`trainer-image` and `export-image` take full container image references, like
+the preparation workflow's image parameters. To use the exact same build for
+every step and retry, supply a digest at submission time. For example:
+
+```text
+trainer-image=ghcr.io/ai-cfia/nachet-classifier-trainer@sha256:<digest>
+export-image=ghcr.io/ai-cfia/nachet-export@sha256:<digest>
+```
+
+Use the detector trainer repository for detector runs. Training passes both
+references to model release and export when it calls those workflows. For a
+standalone run, enter the same references on the release or export submission
+form. With no override, the workflow uses `:main` for the selected model kind
+and for export. Digest pins use `IfNotPresent` to reuse the exact cached image
+when available. Tagged references use `Always` to check the registry at startup.
+
 ## Training checkpoints
 
-Both trainers save full resume checkpoints to the shared training PVC each
-epoch and upload them through the existing MLflow integration. The full
+Both trainers save full resume checkpoints to pod-local RAM each epoch
+and upload them through the existing MLflow integration. The full
 profile keeps the two most recent checkpoints locally; the smoke profile keeps
 one. `checkpoint-retention` can override this count.
 
 The review dropdown includes successfully archived checkpoints from that
-workflow's MLflow attempts, even after local rotation removes them. Selecting
-an older checkpoint downloads it before evaluation. Resume and standalone
-export can restore missing checkpoints too. Keep the run's `mlflow-run-id`
-file and its `trainer-output` directory, which may be empty, so those
-operations can find its archives. Failed uploads are excluded
-from the archive list, and failed downloads do not create selectable local
-checkpoint directories. Existing local checkpoints remain usable. A restore
-replaces an incomplete local checkpoint with its READY archive.
+workflow's MLflow attempts, even after local rotation removes them. Evaluation,
+export, and release download the selected archive into their own pod.
+Standalone export takes the MLflow parent run ID, the producing workflow
+name (`training-run`), and the checkpoint name.
 
-Before a retry starts training, `RecoverCheckpointArchives` uploads complete
-local saves that have no READY archive. If recovery fails, the attempt stops
-before Trainer can save or rotate again. New saves still use the native
-MLflow callback and Trainer's normal retention.
+To continue training, set `resume-mlflow-run-id` and choose a
+`resume-checkpoint` by name or use `latest`. Set `resume-training-run` to the
+workflow that produced the checkpoint if it differs from the MLflow parent
+run name. Use the same pinned dataset release as the source run. Retries
+prefer the newest archived checkpoint from the current workflow. Checkpoints
+that were only saved locally are unavailable after the pod is removed.
 
 Local completeness is derived from the checkpoint's files. MLflow's READY
 status identifies available archives; there is no second persisted status
@@ -75,18 +91,11 @@ file. Each checkpoint restore has one lock owner, downloads
 into staging and publishes the complete folder with an atomic rename. A retry
 clears staging left by a killed owner before downloading again.
 
-Run standalone export after source training stops: the restore lock does not
-protect files from an active Trainer's retention. The existing `latest`
-selection prefers a complete local checkpoint; it searches for the newest
-READY archive only when no complete local checkpoint is present. If newer
-local checkpoints are gone and an older one was restored, name the
-checkpoint to resume from instead of using `latest`.
-
-To restore one checkpoint explicitly with the trainer runtime:
+To stage one checkpoint from MLflow with the trainer runtime:
 
 ```bash
-python -m checkpoints --runs-root /runs --run-id <training-workflow> \
-  restore --checkpoint checkpoint-<step>
+python -m checkpoints --mlflow-run-id <parent-run-id> --run-id <training-workflow> \
+  stage --checkpoint checkpoint-<step> --destination /tmp/checkpoint-<step>
 ```
 
 Saving stays enabled because training needs model weights, optimizer,

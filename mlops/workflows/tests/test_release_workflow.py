@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import mlflow
 import torch
 import yaml
 from mlflow import MlflowClient
@@ -47,7 +48,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         container = template["container"]
         replacements = {
             "{{workflow.name}}": "release-smoke",
-            "/runs/": str(self.root / "runs") + "/",
+            "/checkpoint/": str(self.root / "checkpoint") + "/",
             "/inputs/": str(self.root / "inputs") + "/",
             "/exports/": str(self.root / "exports") + "/",
             "/tmp/": str(self.root / "tmp") + "/",
@@ -68,7 +69,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         )
 
         def render(value):
-            if value in {"/runs", "/inputs", "/exports", "/tmp", "/scratch"}:
+            if value in {"/checkpoint", "/inputs", "/exports", "/tmp", "/scratch"}:
                 return str(self.root / value.lstrip("/"))
             # Do not expand /tmp again inside an already rendered path.
             value = re.sub(
@@ -111,7 +112,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         inputs = self.root / "inputs"
         inputs.mkdir()
         (self.root / "tmp").mkdir()
-        checkpoint = self.root / "runs/training/trainer-output/checkpoint-1"
+        checkpoint = self.root / "source/checkpoint-1"
         if kind == "classifier":
             model = save_tiny_swin(checkpoint)
             processor = ViTImageProcessor(size={"height": 32, "width": 32})
@@ -176,6 +177,21 @@ class ReleaseWorkflowTest(unittest.TestCase):
             artifact_location=(self.root / "artifacts").as_uri(),
         )
         parent = client.create_run(experiment)
+        previous_tracking_uri = mlflow.get_tracking_uri()
+        try:
+            mlflow.set_tracking_uri((self.root / "mlruns").as_uri())
+            with (
+                mlflow.start_run(run_id=parent.info.run_id),
+                mlflow.start_run(experiment_id=experiment, nested=True),
+            ):
+                mlflow.log_param("output_dir", "/runs/training/trainer-output")
+                mlflow.pyfunc.log_model(
+                    name="checkpoint-1",
+                    artifacts={"model_path": str(checkpoint)},
+                    python_model=mlflow.pyfunc.PythonModel(),
+                )
+        finally:
+            mlflow.set_tracking_uri(previous_tracking_uri)
         client.set_terminated(parent.info.run_id)
         parameters = {
             "model-kind": kind,
@@ -210,6 +226,14 @@ class ReleaseWorkflowTest(unittest.TestCase):
             parameters,
             MLOPS / "training",
             trainer_env,
+        )
+        stage = self.export_templates["export"]["initContainers"][0]
+        self.run_container(
+            {"container": stage}, parameters, MLOPS / "training", trainer_env
+        )
+        staged = self.root / "checkpoint/checkpoint-1/model.safetensors"
+        self.assertEqual(
+            staged.read_bytes(), (checkpoint / "model.safetensors").read_bytes()
         )
         self.run_container(
             self.export_templates["export"], parameters, MLOPS / "export", export_env

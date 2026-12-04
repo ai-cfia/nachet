@@ -17,6 +17,7 @@ from urllib.parse import quote
 from checkpoints import (
     CHECKPOINT_PATTERN,
     archived_checkpoints,
+    archived_checkpoints_for_run,
     checkpoint_is_complete,
     list_complete_checkpoints,
     resolve_checkpoint,
@@ -75,6 +76,29 @@ def resolve_resume_checkpoint(
             f"MLflow run ID does not exist for resumed run {resume_run_id}"
         )
     return checkpoint_path, mlflow_run_id
+
+
+def resolve_mlflow_resume_checkpoint(
+    trainer_output: Path,
+    mlflow_run_id: str,
+    training_run: str,
+    requested_checkpoint: str,
+) -> Path | None:
+    """Restore a requested MLflow checkpoint into pod-local trainer storage."""
+    archives = archived_checkpoints_for_run(mlflow_run_id, training_run)
+    if not archives:
+        return None
+    if requested_checkpoint == "latest":
+        name = max(archives, key=lambda value: int(value.split("-")[1]))
+    else:
+        if CHECKPOINT_PATTERN.fullmatch(requested_checkpoint) is None:
+            raise ValueError("resume-checkpoint must be latest or checkpoint-<step>")
+        name = requested_checkpoint
+        if name not in archives:
+            raise FileNotFoundError(
+                f"{name} is not archived for training workflow {training_run}"
+            )
+    return resolve_checkpoint(trainer_output, name, archives=archives)
 
 
 def read_mlflow_run_id(run_root: Path) -> str | None:
@@ -209,6 +233,19 @@ def execute_training(
     input_artifacts: tuple[Path, ...] = (),
     release_reference: dict[str, str] | None = None,
 ) -> int:
+    mlflow_run_id = getattr(args, "mlflow_run_id", None)
+    resume_mlflow_run_id = getattr(args, "resume_mlflow_run_id", None)
+    if mlflow_run_id in (None, "", "none"):
+        mlflow_run_id = resume_mlflow_run_id
+    if mlflow_run_id not in (None, "", "none"):
+        return execute_mlflow_training(
+            args,
+            mlflow_run_id,
+            command_for_resume,
+            input_artifacts,
+            release_reference,
+        )
+
     run_root = args.runs_root / args.run_id
     output_path = run_root / "trainer-output"
     if run_root.exists() and not run_root.is_dir():
@@ -334,6 +371,116 @@ def execute_training(
         return return_code
     except Exception:
         if mlflow_client is not None and mlflow_run_id is not None:
+            with contextlib.suppress(Exception):
+                mlflow_client.set_terminated(mlflow_run_id, status="FAILED")
+        raise
+
+
+def execute_mlflow_training(
+    args: argparse.Namespace,
+    mlflow_run_id: str,
+    command_for_resume: Callable[[Path, Path | None], list[str]],
+    input_artifacts: tuple[Path, ...],
+    release_reference: dict[str, str] | None,
+) -> int:
+    """Train with MLflow as the source of checkpoint and retry state."""
+    run_root = args.runs_root / args.run_id
+    output_path = run_root / "trainer-output"
+    if args.dry_run:
+        print(shlex.join(command_for_resume(output_path, None)))
+        return 0
+
+    mlflow_public_url = required_environment_value("MLFLOW_PUBLIC_URL")
+    mlflow_client = None
+    try:
+        validate_runtime()
+        client, run_id = get_or_create_mlflow_run(args.run_id, mlflow_run_id)
+        if run_id != mlflow_run_id:
+            raise ValueError("MLflow run initialization returned an unexpected run ID")
+        run = client.get_run(run_id)
+        continuing = args.resume_mlflow_run_id not in (None, "", "none")
+        if continuing and args.resume_mlflow_run_id != run_id:
+            raise ValueError("Resume and training refer to different MLflow runs")
+
+        expected = release_reference or {"dataset_release_id": None}
+        existing = {key: run.data.params.get(key) for key in expected}
+        input_mode = run.data.params.get("dataset_input_mode")
+        requested_mode = "release" if release_reference is not None else "pvc"
+        if input_mode is not None and input_mode != requested_mode:
+            raise ValueError("Training data release differs from the MLflow run")
+        if existing != expected:
+            # Unmarked parents from older runs may already have PVC checkpoints.
+            if (
+                continuing
+                or any(value is not None for value in existing.values())
+                or archived_checkpoints_for_run(run_id, args.run_id)
+            ):
+                raise ValueError("Training data release differs from the MLflow run")
+            if release_reference is not None:
+                from mlflow.entities import Param
+
+                client.log_batch(
+                    run_id,
+                    params=[Param(key, value) for key, value in release_reference.items()],
+                )
+        if not continuing and input_mode is None:
+            client.log_param(run_id, "dataset_input_mode", requested_mode)
+
+        run_root.mkdir(parents=True, exist_ok=True)
+        output_path.mkdir(exist_ok=True)
+        remove_incomplete_checkpoints(output_path)
+        resume_checkpoint = resolve_mlflow_resume_checkpoint(
+            output_path,
+            run_id,
+            args.run_id,
+            "latest",
+        )
+        if continuing and resume_checkpoint is None:
+            source_workflow = args.resume_training_run or run.info.run_name
+            # Keep the source checkpoint outside this run's trainer output.
+            # Otherwise the recovery callback can upload it as current progress.
+            resume_checkpoint = resolve_mlflow_resume_checkpoint(
+                run_root / "resume",
+                run_id,
+                source_workflow,
+                args.resume_checkpoint,
+            )
+            if resume_checkpoint is None:
+                raise FileNotFoundError(
+                    f"no checkpoints are archived for training workflow {source_workflow}"
+                )
+        command = command_for_resume(output_path, resume_checkpoint)
+        mlflow_client = client
+        (run_root / "mlflow-run-id").write_text(f"{run_id}\n", encoding="utf-8")
+        mlflow_run_url = build_mlflow_run_url(
+            mlflow_public_url,
+            str(run.info.experiment_id),
+            run_id,
+        )
+        (run_root / "mlflow-run-url").write_text(
+            f"{mlflow_run_url}\n", encoding="utf-8"
+        )
+        for artifact in input_artifacts:
+            mlflow_client.log_artifact(run_id, str(artifact), artifact_path="inputs")
+
+        environment = os.environ.copy()
+        environment["MLFLOW_RUN_ID"] = run_id
+        environment["HF_MLFLOW_LOG_ARTIFACTS"] = "TRUE"
+        mlflow_client.update_run(run_id, status="RUNNING")
+        return_code = run_and_tee(
+            command,
+            args.dataset_root,
+            environment,
+            run_root / "train_log.txt",
+        )
+        mlflow_client.set_terminated(
+            run_id,
+            status="FINISHED" if return_code == 0 else "FAILED",
+        )
+        (run_root / "exit-code").write_text(f"{return_code}\n", encoding="utf-8")
+        return return_code
+    except Exception:
+        if mlflow_client is not None:
             with contextlib.suppress(Exception):
                 mlflow_client.set_terminated(mlflow_run_id, status="FAILED")
         raise
