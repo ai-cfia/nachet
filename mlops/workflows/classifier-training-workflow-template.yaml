@@ -12,6 +12,12 @@ spec:
   serviceAccountName: argo-workflow
   arguments:
     parameters:
+      - name: trainer-image
+        description: Full trainer image reference. Use a digest to pin the build.
+        value: ghcr.io/ai-cfia/nachet-classifier-trainer:main
+      - name: export-image
+        description: Full export image reference. Use a digest to pin the build.
+        value: ghcr.io/ai-cfia/nachet-export:main
       - name: dataset-name
         description: Reviewed dataset release name. Leave release parameters empty for PVC input.
         value: ""
@@ -186,6 +192,10 @@ spec:
               parameters:
                 - name: model-kind
                   value: classifier
+                - name: trainer-image
+                  value: "{{workflow.parameters.trainer-image}}"
+                - name: export-image
+                  value: "{{workflow.parameters.export-image}}"
                 - name: training-run
                   value: "{{workflow.name}}"
                 - name: checkpoints
@@ -215,8 +225,9 @@ spec:
 
     - name: verify-dataset-release
       container:
-        image: ghcr.io/ai-cfia/nachet-classifier-trainer:main
-        imagePullPolicy: Always
+        image: "{{workflow.parameters.trainer-image}}"
+        imagePullPolicy: >-
+          {{=workflow.parameters['trainer-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
         command: [python, -m, training_release]
         args:
           - --kind
@@ -267,8 +278,9 @@ spec:
       nodeSelector:
         kubernetes.io/hostname: "{{inputs.parameters.gpu-node}}"
       container:
-        image: ghcr.io/ai-cfia/nachet-classifier-trainer:main
-        imagePullPolicy: Always
+        image: "{{workflow.parameters.trainer-image}}"
+        imagePullPolicy: >-
+          {{=workflow.parameters['trainer-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
         args:
           - --dataset-name
           - "{{workflow.parameters.dataset-name}}"
@@ -373,8 +385,9 @@ spec:
         kubernetes.io/hostname: "{{workflow.parameters.gpu-node}}"
       initContainers:
         - name: stage-checkpoint
-          image: ghcr.io/ai-cfia/nachet-classifier-trainer:main
-          imagePullPolicy: Always
+          image: "{{workflow.parameters.trainer-image}}"
+          imagePullPolicy: >-
+            {{=workflow.parameters['trainer-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
           command: [python, -m, checkpoints]
           args:
             - --run-id
@@ -401,8 +414,9 @@ spec:
             - name: tmp
               mountPath: /tmp
       container:
-        image: ghcr.io/ai-cfia/nachet-classifier-trainer:main
-        imagePullPolicy: Always
+        image: "{{workflow.parameters.trainer-image}}"
+        imagePullPolicy: >-
+          {{=workflow.parameters['trainer-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
         workingDir: /inputs
         command: [python, -m, evaluation_runtime]
         args:
@@ -484,8 +498,9 @@ spec:
       nodeSelector:
         kubernetes.io/hostname: "{{workflow.parameters.gpu-node}}"
       container:
-        image: ghcr.io/ai-cfia/nachet-classifier-trainer:main
-        imagePullPolicy: Always
+        image: "{{workflow.parameters.trainer-image}}"
+        imagePullPolicy: >-
+          {{=workflow.parameters['trainer-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
         command:
           - python
           - -m
@@ -555,8 +570,9 @@ spec:
       nodeSelector:
         kubernetes.io/hostname: "{{workflow.parameters.gpu-node}}"
       container:
-        image: ghcr.io/ai-cfia/nachet-classifier-trainer:main
-        imagePullPolicy: Always
+        image: "{{workflow.parameters.trainer-image}}"
+        imagePullPolicy: >-
+          {{=workflow.parameters['trainer-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
         command:
           - python
           - -m
@@ -597,8 +613,9 @@ spec:
             valueFrom:
               path: /tmp/mlflow-run-url
       container:
-        image: ghcr.io/ai-cfia/nachet-classifier-trainer:main
-        imagePullPolicy: Always
+        image: "{{workflow.parameters.trainer-image}}"
+        imagePullPolicy: >-
+          {{=workflow.parameters['trainer-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
         command: [python, -m, mlflow_run]
         args:
           - --run-name

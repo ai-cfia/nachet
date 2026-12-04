@@ -12,6 +12,12 @@ spec:
   serviceAccountName: argo-workflow
   arguments:
     parameters:
+      - name: trainer-image
+        description: Full trainer image reference. Defaults to the main build for model-kind.
+        value: ""
+      - name: export-image
+        description: Full export image reference. Use a digest to pin the build.
+        value: ghcr.io/ai-cfia/nachet-export:main
       - name: model-kind
         enum: [classifier, detector]
       - name: training-run
@@ -30,6 +36,10 @@ spec:
       inputs:
         parameters:
           - name: model-kind
+          - name: trainer-image
+            default: ""
+          - name: export-image
+            default: ghcr.io/ai-cfia/nachet-export:main
           - name: training-run
           - name: checkpoints
           - name: mlflow-run-id
@@ -49,6 +59,8 @@ spec:
               parameters:
                 - name: model-kind
                   value: "{{inputs.parameters.model-kind}}"
+                - name: trainer-image
+                  value: "{{=sprig.default('ghcr.io/ai-cfia/nachet-' + inputs.parameters['model-kind'] + '-trainer:main', inputs.parameters['trainer-image'])}}"
                 - name: training-run
                   value: "{{inputs.parameters.training-run}}"
                 - name: mlflow-run-id
@@ -64,6 +76,10 @@ spec:
               parameters:
                 - name: model-kind
                   value: "{{inputs.parameters.model-kind}}"
+                - name: trainer-image
+                  value: "{{=sprig.default('ghcr.io/ai-cfia/nachet-' + inputs.parameters['model-kind'] + '-trainer:main', inputs.parameters['trainer-image'])}}"
+                - name: export-image
+                  value: "{{inputs.parameters.export-image}}"
                 - name: training-run
                   value: "{{inputs.parameters.training-run}}"
                 - name: mlflow-run-id
@@ -109,13 +125,15 @@ spec:
       inputs:
         parameters:
           - name: model-kind
+          - name: trainer-image
           - name: training-run
           - name: mlflow-run-id
           - name: checkpoints
           - name: checkpoint
       container:
-        image: "ghcr.io/ai-cfia/nachet-{{inputs.parameters.model-kind}}-trainer:main"
-        imagePullPolicy: Always
+        image: "{{inputs.parameters.trainer-image}}"
+        imagePullPolicy: >-
+          {{=inputs.parameters['trainer-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
         command: [python, -m, checkpoints]
         args:
           - --run-id
@@ -145,6 +163,8 @@ spec:
       inputs:
         parameters:
           - name: model-kind
+          - name: trainer-image
+          - name: export-image
           - name: training-run
           - name: checkpoint
           - name: quantize
@@ -161,6 +181,10 @@ spec:
               parameters:
                 - name: model-kind
                   value: "{{inputs.parameters.model-kind}}"
+                - name: trainer-image
+                  value: "{{inputs.parameters.trainer-image}}"
+                - name: export-image
+                  value: "{{inputs.parameters.export-image}}"
                 - name: training-run
                   value: "{{inputs.parameters.training-run}}"
                 - name: mlflow-run-id
@@ -175,6 +199,8 @@ spec:
               parameters:
                 - name: model-kind
                   value: "{{inputs.parameters.model-kind}}"
+                - name: trainer-image
+                  value: "{{inputs.parameters.trainer-image}}"
                 - name: training-run
                   value: "{{inputs.parameters.training-run}}"
                 - name: checkpoint
@@ -198,6 +224,8 @@ spec:
               parameters:
                 - name: model-kind
                   value: "{{inputs.parameters.model-kind}}"
+                - name: trainer-image
+                  value: "{{inputs.parameters.trainer-image}}"
                 - name: training-run
                   value: "{{inputs.parameters.training-run}}"
                 - name: checkpoint
@@ -221,6 +249,8 @@ spec:
               parameters:
                 - name: model-kind
                   value: "{{inputs.parameters.model-kind}}"
+                - name: trainer-image
+                  value: "{{inputs.parameters.trainer-image}}"
                 - name: training-run
                   value: "{{inputs.parameters.training-run}}"
                 - name: checkpoint
@@ -246,6 +276,10 @@ spec:
               parameters:
                 - name: model-kind
                   value: "{{inputs.parameters.model-kind}}"
+                - name: trainer-image
+                  value: "{{inputs.parameters.trainer-image}}"
+                - name: export-image
+                  value: "{{inputs.parameters.export-image}}"
                 - name: training-run
                   value: "{{inputs.parameters.training-run}}"
                 - name: checkpoint
@@ -267,6 +301,10 @@ spec:
               parameters:
                 - name: model-kind
                   value: "{{inputs.parameters.model-kind}}"
+                - name: trainer-image
+                  value: "{{inputs.parameters.trainer-image}}"
+                - name: export-image
+                  value: "{{inputs.parameters.export-image}}"
                 - name: training-run
                   value: "{{inputs.parameters.training-run}}"
                 - name: checkpoint
@@ -286,6 +324,7 @@ spec:
       inputs:
         parameters:
           - name: model-kind
+          - name: trainer-image
           - name: training-run
           - name: checkpoint
           - name: mlflow-run-id
@@ -304,8 +343,9 @@ spec:
         kubernetes.io/hostname: "{{inputs.parameters.gpu-node}}"
       initContainers:
         - name: stage-checkpoint
-          image: "ghcr.io/ai-cfia/nachet-{{inputs.parameters.model-kind}}-trainer:main"
-          imagePullPolicy: Always
+          image: "{{inputs.parameters.trainer-image}}"
+          imagePullPolicy: >-
+            {{=inputs.parameters['trainer-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
           command: [python, -m, checkpoints]
           args:
             - --run-id
@@ -335,8 +375,9 @@ spec:
         "requests":{"nvidia.com/gpu":"{{=inputs.parameters.device == 'cuda' ? '1' : '0'}}"},
         "limits":{"nvidia.com/gpu":"{{=inputs.parameters.device == 'cuda' ? '1' : '0'}}"}}}]}
       container:
-        image: "ghcr.io/ai-cfia/nachet-{{inputs.parameters.model-kind}}-trainer:main"
-        imagePullPolicy: Always
+        image: "{{inputs.parameters.trainer-image}}"
+        imagePullPolicy: >-
+          {{=inputs.parameters['trainer-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
         workingDir: /inputs
         command: [sh, -ec]
         args:
@@ -444,6 +485,8 @@ spec:
       inputs:
         parameters:
           - name: model-kind
+          - name: trainer-image
+          - name: export-image
           - name: training-run
           - name: checkpoint
           - name: mlflow-run-id
@@ -453,8 +496,9 @@ spec:
           - name: model-card
       initContainers:
         - name: stage-checkpoint
-          image: "ghcr.io/ai-cfia/nachet-{{inputs.parameters.model-kind}}-trainer:main"
-          imagePullPolicy: Always
+          image: "{{inputs.parameters.trainer-image}}"
+          imagePullPolicy: >-
+            {{=inputs.parameters['trainer-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
           command: [python, -m, checkpoints]
           args:
             - --run-id
@@ -480,8 +524,9 @@ spec:
             - name: tmp
               mountPath: /tmp
       container:
-        image: ghcr.io/ai-cfia/nachet-export:main
-        imagePullPolicy: Always
+        image: "{{inputs.parameters.export-image}}"
+        imagePullPolicy: >-
+          {{=inputs.parameters['export-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
         command: [sh, -ec]
         args:
           - |

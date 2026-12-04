@@ -26,11 +26,11 @@ Set `dataset-credentials-secret` to use another Secret. The Secret needs
 `DATASET_DATABASE_URL`, `DATASET_REGISTRY_SCHEMA` for a non-default PostgreSQL
 schema, and S3 read credentials. For Ceph, use the dataset-specific
 `S3_ENDPOINT_URL`, `S3_ACCESS_KEY`, and `S3_SECRET_KEY` settings. Grant read
-access to the release registry and the bucket's release objects. Training uses
-its existing PVC for checkpoints and optional external evaluation inputs.
+access to the release registry and the bucket's release objects. The PVC
+still holds optional external evaluation inputs and release exports.
 
 Set `model-source` to an `s3://bucket/prefix/` model snapshot URI to download
-the base model into the training pod's disk-backed scratch volume. Use the
+the base model into the training pod's RAM-backed scratch volume. Use the
 dataset secret's `S3_ACCESS_KEY` and `S3_SECRET_KEY` with list and read access
 to the model prefix. The training launcher downloads the files and removes
 them when it exits. A resume uses the checkpoint's own model files when it
@@ -46,6 +46,24 @@ from S3 without a local image cache. The parent MLflow runs and training attempt
 record `dataset_name`, `dataset_version`, and `dataset_manifest_sha256`.
 
 Leave the release parameters empty to use the existing PVC dataset inputs.
+
+## Pin workflow images
+
+`trainer-image` and `export-image` take full container image references, like
+the preparation workflow's image parameters. To use the exact same build for
+every step and retry, supply a digest at submission time. For example:
+
+```text
+trainer-image=ghcr.io/ai-cfia/nachet-classifier-trainer@sha256:<digest>
+export-image=ghcr.io/ai-cfia/nachet-export@sha256:<digest>
+```
+
+Use the detector trainer repository for detector runs. Training passes both
+references to model release and export when it calls those workflows. For a
+standalone run, enter the same references on the release or export submission
+form. With no override, the workflow uses `:main` for the selected model kind
+and for export. Digest pins use `IfNotPresent` to reuse the exact cached image
+when available. Tagged references use `Always` to check the registry at startup.
 
 ## Training checkpoints
 
