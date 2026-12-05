@@ -35,7 +35,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    uses: ai-cfia/github-workflows/.github/workflows/workflow-build-push-container-github-registry-mono.yml@main
+    uses: ai-cfia/github-workflows/.github/workflows/workflow-build-push-container-github-registry-mono.yml@328f0957ac76e7063f41712b1e4623fc33e29900 # main
     with:
       working-directory: frontend
       container-name: ${{ github.event.repository.name }}-frontend
