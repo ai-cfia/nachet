@@ -10,11 +10,20 @@ import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[3] / ".github/workflows"
 PUBLISHER = "ai-cfia/github-workflows/.github/workflows/workflow-build-push-container-github-registry-mono.yml@main"
-CALLERS = ("frontend", "backend", "mlops-training", "mlops-export", "mlops-datasets", "mlops-preparation")
+CALLERS = (
+    "frontend",
+    "backend",
+    "mlops-training",
+    "mlops-export",
+    "mlops-datasets",
+    "mlops-preparation",
+)
 
 
 def workflow(component):
-    return yaml.load((WORKFLOWS / (component + "-build.yml")).read_text(), Loader=yaml.BaseLoader)
+    return yaml.load(
+        (WORKFLOWS / (component + "-build.yml")).read_text(), Loader=yaml.BaseLoader
+    )
 
 
 class ImagePublishingTest(unittest.TestCase):
@@ -24,8 +33,14 @@ class ImagePublishingTest(unittest.TestCase):
                 config = workflow(component)
                 self.assertEqual(config["on"]["push"]["branches"], ["main"])
                 self.assertNotIn("closed", config["on"]["pull_request"]["types"])
-                self.assertEqual(config["on"]["push"]["paths"], config["on"]["pull_request"]["paths"])
-                calls = [job for job in config["jobs"].values() if job.get("uses") == PUBLISHER]
+                self.assertEqual(
+                    config["on"]["push"]["paths"], config["on"]["pull_request"]["paths"]
+                )
+                calls = [
+                    job
+                    for job in config["jobs"].values()
+                    if job.get("uses") == PUBLISHER
+                ]
                 self.assertEqual(len(calls), 1)
                 self.assertEqual(calls[0]["with"]["sign-and-publish"], "true")
                 self.assertEqual(calls[0]["with"]["tag"], "${{ github.sha }}")
@@ -36,15 +51,28 @@ class ImagePublishingTest(unittest.TestCase):
         for component, context, dockerfile in (
             ("frontend", "frontend", None),
             ("backend", "backend", None),
-            ("mlops-training", "mlops", "mlops/training/${{ matrix.trainer }}/Dockerfile"),
+            (
+                "mlops-training",
+                "mlops",
+                "mlops/training/${{ matrix.trainer }}/Dockerfile",
+            ),
             ("mlops-export", "mlops/export", None),
             ("mlops-datasets", "mlops", "mlops/datasets/Dockerfile"),
             ("mlops-preparation", "mlops", "mlops/preparation/Dockerfile"),
         ):
             with self.subTest(component=component):
-                call = next(job for job in workflow(component)["jobs"].values() if job.get("uses") == PUBLISHER)
+                call = next(
+                    job
+                    for job in workflow(component)["jobs"].values()
+                    if job.get("uses") == PUBLISHER
+                )
                 settings = call["with"]
-                self.assertEqual(settings.get("dockerfile-folder-path", settings["working-directory"]), context)
+                self.assertEqual(
+                    settings.get(
+                        "dockerfile-folder-path", settings["working-directory"]
+                    ),
+                    context,
+                )
                 self.assertEqual(settings.get("dockerfile-path"), dockerfile)
                 if component.startswith("mlops-"):
                     self.assertEqual(settings["platforms"], "linux/amd64")
@@ -53,9 +81,13 @@ class ImagePublishingTest(unittest.TestCase):
                     self.assertNotIn("platforms", settings)
                     self.assertNotIn("registry-cache", settings)
         training = workflow("mlops-training")["jobs"]["build-and-push-trainer"]
-        self.assertEqual(training["strategy"]["matrix"]["trainer"], ["detector", "classifier"])
+        self.assertEqual(
+            training["strategy"]["matrix"]["trainer"], ["detector", "classifier"]
+        )
         preparation = workflow("mlops-preparation")["jobs"]["build"]
-        self.assertEqual(preparation["strategy"]["matrix"]["target"], ["cpu", "sam3", "registration"])
+        self.assertEqual(
+            preparation["strategy"]["matrix"]["target"], ["cpu", "sam3", "registration"]
+        )
         self.assertEqual(preparation["with"]["target"], "${{ matrix.target }}")
 
     def test_preparation_keeps_prerelease_versions_for_previews(self):
@@ -72,21 +104,34 @@ class ImagePublishingTest(unittest.TestCase):
                 output.write_text("")
                 result = subprocess.run(
                     ["bash", "-e", "-c", step["run"]],
-                    env={**os.environ, "PATH": folder + os.pathsep + os.environ["PATH"],
-                         "RELEASE": release, "PR_NUMBER": "1104", "GITHUB_OUTPUT": str(output)},
-                    capture_output=True, text=True, check=False, timeout=10,
+                    env={
+                        **os.environ,
+                        "PATH": folder + os.pathsep + os.environ["PATH"],
+                        "RELEASE": release,
+                        "PR_NUMBER": "1104",
+                        "GITHUB_OUTPUT": str(output),
+                    },
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=10,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(output.read_text().strip(), "version=" + expected)
 
     def test_backend_version_check_still_gates_preview_builds(self):
         jobs = workflow("backend")["jobs"]
-        self.assertEqual(jobs["nachet-pyproject-version-bump"]["if"], "github.event_name == 'pull_request'")
+        self.assertEqual(
+            jobs["nachet-pyproject-version-bump"]["if"],
+            "github.event_name == 'pull_request'",
+        )
         self.assertEqual(jobs["get-version"]["needs"], "nachet-pyproject-version-bump")
         self.assertIn("!failure()", jobs["get-version"]["if"])
         self.assertEqual(jobs["build-and-push-gcr"]["needs"], "get-version")
         self.assertIn("!cancelled()", jobs["build-and-push-gcr"]["if"])
-        self.assertIn("needs.get-version.result == 'success'", jobs["build-and-push-gcr"]["if"])
+        self.assertIn(
+            "needs.get-version.result == 'success'", jobs["build-and-push-gcr"]["if"]
+        )
 
 
 if __name__ == "__main__":
