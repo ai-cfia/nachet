@@ -13,7 +13,10 @@ on:
       - ".github/workflows/mlops-workflows-test.yml"
       - ".github/workflows/mlops-export-build.yml"
       - ".github/workflows/mlops-training-build.yml"
-      - ".github/workflows/reusable-sign-container-images.yml"
+      - ".github/workflows/frontend-build.yml"
+      - ".github/workflows/backend-build.yml"
+      - ".github/workflows/mlops-datasets-build.yml"
+      - ".github/workflows/mlops-preparation-build.yml"
   push:
     branches: [main]
     paths:
@@ -25,7 +28,10 @@ on:
       - ".github/workflows/mlops-workflows-test.yml"
       - ".github/workflows/mlops-export-build.yml"
       - ".github/workflows/mlops-training-build.yml"
-      - ".github/workflows/reusable-sign-container-images.yml"
+      - ".github/workflows/frontend-build.yml"
+      - ".github/workflows/backend-build.yml"
+      - ".github/workflows/mlops-datasets-build.yml"
+      - ".github/workflows/mlops-preparation-build.yml"
   workflow_dispatch:
 
 permissions:

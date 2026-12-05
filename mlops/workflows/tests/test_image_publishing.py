@@ -1,6 +1,5 @@
-"""Exercise publishing shell steps without a registry or GitHub write access."""
+"""Check Nachet's calls into the organization container publishing workflow."""
 
-import hashlib
 import os
 import subprocess
 import tempfile
@@ -10,181 +9,84 @@ from pathlib import Path
 import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[3] / ".github/workflows"
-MANIFEST = '{"schemaVersion":2}'
-DIGEST = "sha256:" + hashlib.sha256(MANIFEST.encode()).hexdigest()
-IMAGE = "registry.example.test/nachet-export"
+PUBLISHER = "ai-cfia/github-workflows/.github/workflows/workflow-build-push-container-github-registry-mono.yml@main"
+CALLERS = ("frontend", "backend", "mlops-training", "mlops-export", "mlops-datasets", "mlops-preparation")
 
 
-def workflow(name):
-    # Preserve the GitHub Actions "on" key instead of treating it as a boolean.
-    return yaml.load((WORKFLOWS / name).read_text(), Loader=yaml.BaseLoader)
+def workflow(component):
+    return yaml.load((WORKFLOWS / (component + "-build.yml")).read_text(), Loader=yaml.BaseLoader)
 
 
 class ImagePublishingTest(unittest.TestCase):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="nachet-publishing-test-")
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
-        self.calls = self.root / "calls"
-        fake = self.root / "fake"
-        fake.write_text("""#!/bin/bash
-set -eu
-command_name=$(basename "$0")
-printf '%s\n' "$command_name $*" >> "$CALLS"
-case "$command_name" in
-  gh) printf '%s\n' "$LATEST_RUN" ;;
-  docker)
-    if [ "$3" = inspect ]; then printf '%s' "$PUBLISHED_MANIFEST"; fi ;;
-  cosign)
-    if [ "${COSIGN_FAIL:-}" = "$1" ]; then exit 1; fi ;;
-esac
-""")
-        fake.chmod(0o755)
-        for command in ("gh", "docker", "cosign"):
-            (self.root / command).symlink_to(fake)
-        self.steps = workflow("reusable-sign-container-images.yml")["jobs"][
-            "sign-images"
-        ]["steps"]
-
-    def run_step(self, name, **overrides):
-        script = next(step["run"] for step in self.steps if step["name"] == name)
-        for expression, value in {
-            "github.sha": "build-commit",
-            "github.event.number": "1103",
-            "github.event.pull_request.merged": overrides.pop("merged", "false"),
-            "github.event.pull_request.base.ref": "main",
-        }.items():
-            script = script.replace("${{ " + expression + " }}", value)
-        environment = {
-            **os.environ,
-            "PATH": str(self.root) + os.pathsep + os.environ["PATH"],
-            "CALLS": str(self.calls),
-            "LATEST_RUN": "200",
-            "GITHUB_RUN_ID": "200",
-            "GITHUB_EVENT_NAME": "push",
-            "GITHUB_REPOSITORY": "ai-cfia/nachet",
-            "WORKFLOW_NAME": "MLOps export build and publish",
-            "IMAGE": IMAGE,
-            "IMAGE_LABEL": "export runtime",
-            "IMAGE_DIGEST": DIGEST,
-            "RELEASE_VERSION": "0.2.2",
-            "PUBLISHED_MANIFEST": MANIFEST,
-            "GITHUB_HEAD_REF": "feature",
-            "GITHUB_REF": "refs/heads/main",
-            **overrides,
-        }
-        return subprocess.run(
-            ["bash", "-e", "-c", script],
-            env=environment,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=10,
-        )
-
-    def test_main_push_queue_and_preview_tag_guard(self):
-        signer = workflow("reusable-sign-container-images.yml")["jobs"]["sign-images"]
-        self.assertEqual(signer["concurrency"]["queue"], "max")
-        for name in ("mlops-export-build.yml", "mlops-training-build.yml"):
-            with self.subTest(workflow=name):
-                config = workflow(name)
+    def test_all_components_publish_main_pushes_through_the_shared_workflow(self):
+        for component in CALLERS:
+            with self.subTest(component=component):
+                config = workflow(component)
                 self.assertEqual(config["on"]["push"]["branches"], ["main"])
-                builds = [
-                    step
-                    for job in config["jobs"].values()
-                    for step in job.get("steps", [])
-                    if "docker/build-push-action@" in step.get("uses", "")
-                ]
-                preview = next(
-                    step for step in builds if "pull_request" in step.get("if", "")
-                )
-                self.assertIn("!= 'main'", preview["with"]["tags"])
-                for build in builds:
-                    self.assertNotIn(":main", build["with"]["tags"])
+                self.assertNotIn("closed", config["on"]["pull_request"]["types"])
+                self.assertEqual(config["on"]["push"]["paths"], config["on"]["pull_request"]["paths"])
+                calls = [job for job in config["jobs"].values() if job.get("uses") == PUBLISHER]
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0]["with"]["sign-and-publish"], "true")
+                self.assertEqual(calls[0]["with"]["tag"], "${{ github.sha }}")
+                self.assertEqual(calls[0]["permissions"]["actions"], "read")
+                self.assertEqual(calls[0]["permissions"]["id-token"], "write")
 
-    def test_digest_signing_and_legacy_callers(self):
-        for event, digest, merged, expected in (
-            ("push", DIGEST, "false", [IMAGE + "@" + DIGEST]),
-            ("pull_request", DIGEST, "false", [IMAGE + "@" + DIGEST]),
-            (
-                "pull_request",
-                "",
-                "false",
-                [
-                    IMAGE + ":build-commit",
-                    IMAGE + ":0.2.2",
-                    IMAGE + ":1103",
-                    IMAGE + ":feature",
-                ],
-            ),
-            (
-                "pull_request",
-                "",
-                "true",
-                [IMAGE + ":build-commit", IMAGE + ":0.2.2", IMAGE + ":main"],
-            ),
+    def test_build_contexts_targets_and_caches_are_preserved(self):
+        for component, context, dockerfile in (
+            ("frontend", "frontend", None),
+            ("backend", "backend", None),
+            ("mlops-training", "mlops", "mlops/training/${{ matrix.trainer }}/Dockerfile"),
+            ("mlops-export", "mlops/export", None),
+            ("mlops-datasets", "mlops", "mlops/datasets/Dockerfile"),
+            ("mlops-preparation", "mlops", "mlops/preparation/Dockerfile"),
         ):
-            with self.subTest(event=event, digest=digest, merged=merged):
-                self.calls.write_text("")
-                result = self.run_step(
-                    "Sign and verify images",
-                    GITHUB_EVENT_NAME=event,
-                    IMAGE_DIGEST=digest,
-                    merged=merged,
+            with self.subTest(component=component):
+                call = next(job for job in workflow(component)["jobs"].values() if job.get("uses") == PUBLISHER)
+                settings = call["with"]
+                self.assertEqual(settings.get("dockerfile-folder-path", settings["working-directory"]), context)
+                self.assertEqual(settings.get("dockerfile-path"), dockerfile)
+                if component.startswith("mlops-"):
+                    self.assertEqual(settings["platforms"], "linux/amd64")
+                    self.assertEqual(settings["registry-cache"], "true")
+                else:
+                    self.assertNotIn("platforms", settings)
+                    self.assertNotIn("registry-cache", settings)
+        training = workflow("mlops-training")["jobs"]["build-and-push-trainer"]
+        self.assertEqual(training["strategy"]["matrix"]["trainer"], ["detector", "classifier"])
+        preparation = workflow("mlops-preparation")["jobs"]["build"]
+        self.assertEqual(preparation["strategy"]["matrix"]["target"], ["cpu", "sam3", "registration"])
+        self.assertEqual(preparation["with"]["target"], "${{ matrix.target }}")
+
+    def test_preparation_keeps_prerelease_versions_for_previews(self):
+        steps = workflow("mlops-preparation")["jobs"]["version"]["steps"]
+        step = next(step for step in steps if step.get("name") == "Read image version")
+        self.assertIn("github.event_name == 'push'", step["env"]["RELEASE"])
+        with tempfile.TemporaryDirectory(prefix="preparation-version-test-") as folder:
+            root = Path(folder)
+            uv = root / "uv"
+            uv.write_text("#!/bin/sh\nprintf '0.4.0\n'\n")
+            uv.chmod(0o755)
+            output = root / "output"
+            for release, expected in (("false", "0.4.0-pr.1104"), ("true", "0.4.0")):
+                output.write_text("")
+                result = subprocess.run(
+                    ["bash", "-e", "-c", step["run"]],
+                    env={**os.environ, "PATH": folder + os.pathsep + os.environ["PATH"],
+                         "RELEASE": release, "PR_NUMBER": "1104", "GITHUB_OUTPUT": str(output)},
+                    capture_output=True, text=True, check=False, timeout=10,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
-                calls = self.calls.read_text().splitlines()
-                self.assertEqual(
-                    [
-                        line.split()[-1]
-                        for line in calls
-                        if line.startswith("cosign sign ")
-                    ],
-                    expected,
-                )
-                self.assertEqual(
-                    [
-                        line.split()[-1]
-                        for line in calls
-                        if line.startswith("cosign verify ")
-                    ],
-                    expected,
-                )
+                self.assertEqual(output.read_text().strip(), "version=" + expected)
 
-    def test_older_build_finishing_last_cannot_move_main_backwards(self):
-        current = self.run_step("Publish signed main image")
-        self.assertEqual(current.returncode, 0, current.stderr)
-        previous = self.run_step("Publish signed main image", GITHUB_RUN_ID="100")
-        self.assertEqual(previous.returncode, 0, previous.stderr)
-        calls = self.calls.read_text().splitlines()
-        promotions = [
-            line for line in calls if line.startswith("docker buildx imagetools create")
-        ]
-        self.assertEqual(len(promotions), 1)
-        self.assertIn(f"{IMAGE}:main", promotions[0].split())
-        self.assertIn(f"{IMAGE}@{DIGEST}", promotions[0].split())
-
-    def test_failed_signing_and_missing_build_digest_stop(self):
-        for options in (
-            {"COSIGN_FAIL": "sign"},
-            {"COSIGN_FAIL": "verify"},
-            {"IMAGE_DIGEST": ""},
-        ):
-            with self.subTest(options=options):
-                result = self.run_step("Sign and verify images", **options)
-                self.assertNotEqual(result.returncode, 0)
-
-    def test_unknown_latest_run_or_wrong_published_digest_fails(self):
-        for latest in ("", "null", "unknown"):
-            with self.subTest(latest=latest):
-                self.calls.write_text("")
-                result = self.run_step("Publish signed main image", LATEST_RUN=latest)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertNotIn("docker", self.calls.read_text())
-        result = self.run_step(
-            "Publish signed main image", PUBLISHED_MANIFEST='{"schemaVersion":1}'
-        )
-        self.assertNotEqual(result.returncode, 0)
+    def test_backend_version_check_still_gates_preview_builds(self):
+        jobs = workflow("backend")["jobs"]
+        self.assertEqual(jobs["nachet-pyproject-version-bump"]["if"], "github.event_name == 'pull_request'")
+        self.assertEqual(jobs["get-version"]["needs"], "nachet-pyproject-version-bump")
+        self.assertIn("!failure()", jobs["get-version"]["if"])
+        self.assertEqual(jobs["build-and-push-gcr"]["needs"], "get-version")
+        self.assertIn("!cancelled()", jobs["build-and-push-gcr"]["if"])
+        self.assertIn("needs.get-version.result == 'success'", jobs["build-and-push-gcr"]["if"])
 
 
 if __name__ == "__main__":

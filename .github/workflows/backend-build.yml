@@ -2,41 +2,27 @@ name: Backend Build and Push
 
 on:
   pull_request:
+    types: [opened, reopened, synchronize]
     paths:
       - "backend/**"
       - ".github/workflows/backend-build.yml"
-      - ".github/workflows/reusable-sign-container-images.yml"
-    types:
-      - opened
-      - closed
-      - synchronize
+
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - ".github/workflows/backend-build.yml"
 
 permissions:
   contents: read
-  packages: write
-  id-token: write
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
-
-# concurrency:
-#   group: backend-build-${{ github.ref }}
-#   cancel-in-progress: true
-
-env:
-  IS_MONOREPO: true
-  BACKEND_PATH: backend
-  REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}/nachet-backend
-
-defaults:
-  run:
-    working-directory: backend
 
 jobs:
   nachet-pyproject-version-bump:
-    # if: github.event.pull_request.merged != true
+    if: github.event_name == 'pull_request'
     name: nachet-backend-pyproject-version-bump
     uses: ai-cfia/github-workflows/.github/workflows/workflow-version-bump-python-mono.yml@main
     secrets: inherit
@@ -47,7 +33,11 @@ jobs:
 
   get-version:
     needs: nachet-pyproject-version-bump
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
 
     outputs:
       app-version: ${{ steps.versions.outputs.app-version }}
@@ -87,7 +77,12 @@ jobs:
 
   build-and-push-gcr:
     needs: get-version
-    # uses: ./.github/workflows/workflow-build-push-container-github-registry-mono.yml
+    if: ${{ !cancelled() && needs.get-version.result == 'success' }}
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+      id-token: write
     uses: ai-cfia/github-workflows/.github/workflows/workflow-build-push-container-github-registry-mono.yml@main
     with:
       working-directory: backend
@@ -95,17 +90,4 @@ jobs:
       tag: ${{ github.sha }}
       release-version: ${{ needs.get-version.outputs.app-version }}
       registry: ghcr.io/ai-cfia
-    secrets: inherit
-
-  sign-images:
-    needs: [get-version, build-and-push-gcr]
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-    uses: ./.github/workflows/reusable-sign-container-images.yml
-    with:
-      image-name: ghcr.io/ai-cfia/${{ github.event.repository.name }}-backend
-      image-label: backend
-      release-version: ${{ needs.get-version.outputs.app-version }}
-    secrets: inherit
+      sign-and-publish: true
