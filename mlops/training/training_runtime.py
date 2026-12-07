@@ -10,8 +10,9 @@ import shutil
 import signal
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 from checkpoints import (
@@ -225,6 +226,61 @@ def build_mlflow_run_url(
     )
 
 
+def _prepare_trainer_output(output_path: Path) -> None:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.mkdir(exist_ok=True)
+    remove_incomplete_checkpoints(output_path)
+
+
+def _write_run_file(run_root: Path, filename: str, value: str) -> None:
+    (run_root / filename).write_text(f"{value}\n", encoding="utf-8")
+
+
+def _write_mlflow_run_url(
+    run_root: Path,
+    public_url: str,
+    experiment_id: str,
+    run_id: str,
+) -> None:
+    run_url = build_mlflow_run_url(public_url, experiment_id, run_id)
+    _write_run_file(run_root, "mlflow-run-url", run_url)
+
+
+def _log_input_artifacts(
+    client: MlflowClient,
+    run_id: str,
+    input_artifacts: tuple[Path, ...],
+) -> None:
+    for artifact in input_artifacts:
+        client.log_artifact(run_id, str(artifact), artifact_path="inputs")
+
+
+def _launch_trainer(
+    command: list[str],
+    dataset_root: Path,
+    run_root: Path,
+    client: MlflowClient,
+    run_id: str,
+    *,
+    mark_running: bool = False,
+) -> int:
+    environment = os.environ.copy()
+    environment["MLFLOW_RUN_ID"] = run_id
+    environment["HF_MLFLOW_LOG_ARTIFACTS"] = "TRUE"
+    if mark_running:
+        client.update_run(run_id, status="RUNNING")
+    return_code = run_and_tee(
+        command,
+        dataset_root,
+        environment,
+        run_root / "train_log.txt",
+    )
+    client.set_terminated(run_id, status="FINISHED" if return_code == 0 else "FAILED")
+    # Write the exit code last so only a finished attempt is marked successful.
+    _write_run_file(run_root, "exit-code", str(return_code))
+    return return_code
+
+
 # The runtime supplies the output directory and checkpoint to each launcher.
 # This keeps the training command and checkpoint management on the same paths.
 def execute_training(
@@ -326,49 +382,16 @@ def execute_training(
                 mlflow_run_id,
                 params=[Param(key, value) for key, value in release_reference.items()],
             )
-        run_root.mkdir(parents=True, exist_ok=True)
-        output_path.mkdir(exist_ok=True)
-        remove_incomplete_checkpoints(output_path)
+        _prepare_trainer_output(output_path)
         (run_root / "exit-code").unlink(missing_ok=True)
         # Persist the MLflow identity before training so retries reuse the run.
-        (run_root / "mlflow-run-id").write_text(
-            f"{mlflow_run_id}\n",
-            encoding="utf-8",
-        )
-        for artifact in input_artifacts:
-            mlflow_client.log_artifact(
-                mlflow_run_id, str(artifact), artifact_path="inputs"
-            )
-        mlflow_experiment_id = str(run.info.experiment_id)
-        mlflow_run_url = build_mlflow_run_url(
-            mlflow_public_url,
-            mlflow_experiment_id,
-            mlflow_run_id,
-        )
-        (run_root / "mlflow-run-url").write_text(
-            f"{mlflow_run_url}\n",
-            encoding="utf-8",
+        _write_run_file(run_root, "mlflow-run-id", run_id)
+        _log_input_artifacts(client, run_id, input_artifacts)
+        _write_mlflow_run_url(
+            run_root, mlflow_public_url, str(run.info.experiment_id), run_id
         )
 
-        environment = os.environ.copy()
-        environment["MLFLOW_RUN_ID"] = mlflow_run_id
-        environment["HF_MLFLOW_LOG_ARTIFACTS"] = "TRUE"
-        return_code = run_and_tee(
-            command,
-            args.dataset_root,
-            environment,
-            run_root / "train_log.txt",
-        )
-        mlflow_client.set_terminated(
-            mlflow_run_id,
-            status="FINISHED" if return_code == 0 else "FAILED",
-        )
-        # Write the exit code last so only a finished attempt is marked successful.
-        (run_root / "exit-code").write_text(
-            f"{return_code}\n",
-            encoding="utf-8",
-        )
-        return return_code
+        return _launch_trainer(command, args.dataset_root, run_root, client, run_id)
     except Exception:
         if mlflow_client is not None and mlflow_run_id is not None:
             with contextlib.suppress(Exception):
@@ -426,9 +449,7 @@ def execute_mlflow_training(
         if not continuing and input_mode is None:
             client.log_param(run_id, "dataset_input_mode", requested_mode)
 
-        run_root.mkdir(parents=True, exist_ok=True)
-        output_path.mkdir(exist_ok=True)
-        remove_incomplete_checkpoints(output_path)
+        _prepare_trainer_output(output_path)
         resume_checkpoint = resolve_mlflow_resume_checkpoint(
             output_path,
             run_id,
@@ -451,34 +472,20 @@ def execute_mlflow_training(
                 )
         command = command_for_resume(output_path, resume_checkpoint)
         mlflow_client = client
-        (run_root / "mlflow-run-id").write_text(f"{run_id}\n", encoding="utf-8")
-        mlflow_run_url = build_mlflow_run_url(
-            mlflow_public_url,
-            str(run.info.experiment_id),
-            run_id,
+        _write_run_file(run_root, "mlflow-run-id", run_id)
+        _write_mlflow_run_url(
+            run_root, mlflow_public_url, str(run.info.experiment_id), run_id
         )
-        (run_root / "mlflow-run-url").write_text(
-            f"{mlflow_run_url}\n", encoding="utf-8"
-        )
-        for artifact in input_artifacts:
-            mlflow_client.log_artifact(run_id, str(artifact), artifact_path="inputs")
+        _log_input_artifacts(client, run_id, input_artifacts)
 
-        environment = os.environ.copy()
-        environment["MLFLOW_RUN_ID"] = run_id
-        environment["HF_MLFLOW_LOG_ARTIFACTS"] = "TRUE"
-        mlflow_client.update_run(run_id, status="RUNNING")
-        return_code = run_and_tee(
+        return _launch_trainer(
             command,
             args.dataset_root,
-            environment,
-            run_root / "train_log.txt",
-        )
-        mlflow_client.set_terminated(
+            run_root,
+            client,
             run_id,
-            status="FINISHED" if return_code == 0 else "FAILED",
+            mark_running=True,
         )
-        (run_root / "exit-code").write_text(f"{return_code}\n", encoding="utf-8")
-        return return_code
     except Exception:
         if mlflow_client is not None:
             with contextlib.suppress(Exception):
