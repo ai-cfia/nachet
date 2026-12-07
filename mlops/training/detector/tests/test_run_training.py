@@ -12,7 +12,6 @@ from unittest.mock import Mock, patch
 
 SCRIPT = Path(__file__).parents[1] / "src" / "run_training.py"
 sys.path.insert(0, str(SCRIPT.parents[2]))
-from stage_training_model import training_model_directory  # noqa: E402
 from training_runtime import execute_training  # noqa: E402
 
 
