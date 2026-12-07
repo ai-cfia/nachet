@@ -26,7 +26,7 @@ from checkpoints import (  # noqa: E402
     REQUIRED_CHECKPOINT_FILES, RecoverCheckpointArchives, archived_checkpoints,
     resolve_checkpoint, restore,
 )
-from training_runtime import resolve_resume_checkpoint  # noqa: E402
+from training_runtime import resolve_mlflow_resume_checkpoint  # noqa: E402
 
 
 class TinyModel(torch.nn.Module):
@@ -135,9 +135,10 @@ class CheckpointArchiveTest(unittest.TestCase):
             path.name: hashlib.sha256(path.read_bytes()).hexdigest()
             for path in restored.iterdir() if path.is_file()
         }, snapshots["checkpoint-1"])
-        checkpoint, run_id = resolve_resume_checkpoint(self.run.parent, self.run.name, "checkpoint-1")
-        self.assertEqual(checkpoint, restored)
-        self.assertEqual(run_id, parent.info.run_id)
+        checkpoint = resolve_mlflow_resume_checkpoint(
+            self.root / "resume", parent.info.run_id, self.run.name, "checkpoint-1",
+        )
+        self.assertEqual(checkpoint.name, restored.name)
 
         expected_weights = load_file(restored / "model.safetensors")
         expected_optimizer = torch.load(restored / "optimizer.pt", weights_only=True)
@@ -164,7 +165,7 @@ class CheckpointArchiveTest(unittest.TestCase):
         self.assertEqual(set(archived_checkpoints(self.run)), {"checkpoint-1", "checkpoint-2"})
         for path in self.output.glob("checkpoint-*"):
             shutil.rmtree(path)
-        latest, _ = resolve_resume_checkpoint(self.run.parent, self.run.name, "latest")
+        latest = resolve_mlflow_resume_checkpoint(self.output, parent.info.run_id, self.run.name, "latest")
         self.assertEqual(latest.name, "checkpoint-2")
         self.assertEqual({
             path.name: hashlib.sha256(path.read_bytes()).hexdigest()

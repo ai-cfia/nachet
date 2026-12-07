@@ -175,17 +175,8 @@ def training_parser(
         default=Path("/runs"),
         help="root of the training output directory",
     )
-    parser.add_argument(
-        "--resume-runs-root",
-        type=absolute_path,
-        default=None,
-        help=argparse.SUPPRESS,
-    )
-    parser.add_argument(
-        "--resume-run-id",
-        default=None,
-        help="earlier training run whose checkpoint and MLflow run should resume",
-    )
+    # Older deployed templates pass this placeholder.
+    parser.add_argument("--resume-run-id", choices=["none"], help=argparse.SUPPRESS)
     parser.add_argument(
         "--resume-mlflow-run-id",
         default=None,
@@ -204,7 +195,7 @@ def training_parser(
     parser.add_argument(
         "--resume-checkpoint",
         default="latest",
-        help="checkpoint-<step> below --resume-run-id, or latest",
+        help="checkpoint-<step> in the MLflow archive, or latest",
     )
     parser.add_argument(
         "--trainer-path",

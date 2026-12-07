@@ -76,7 +76,7 @@ class RunTrainingTest(unittest.TestCase):
             self.assertEqual(execute_training(args, command), 0)
             self.assertEqual(
                 command.call_args.args[1],
-                self.runs / "test-run/resume/checkpoint-40",
+                command.call_args.args[0].parent / "resume/checkpoint-40",
             )
 
     def test_remote_resume_rejects_dataset_changes_before_restoring(self):
@@ -254,6 +254,12 @@ class MlflowClient:
     def get_run(self, _run_id):
         return _Run()
 
+    def log_param(self, *args):
+        pass
+
+    def update_run(self, _run_id, status):
+        pass
+
     def log_artifact(self, _run_id, _path, artifact_path=None):
         return None
 
@@ -324,32 +330,6 @@ class MlflowClient:
         self.assertEqual(self.command_value(command, "--learning_rate"), "0.0002")
         self.assertEqual(self.command_value(command, "--save_total_limit"), "4")
 
-    def test_resume_uses_the_latest_complete_checkpoint(self) -> None:
-        previous_run = self.runs / "previous-run"
-        complete = previous_run / "trainer-output" / "checkpoint-40"
-        self.write_complete_checkpoint(complete)
-        partial = previous_run / "trainer-output" / "checkpoint-50"
-        partial.mkdir()
-        (partial / "model.safetensors").write_text("weights", encoding="utf-8")
-        (previous_run / "mlflow-run-id").write_text(
-            "existing-mlflow-run\n",
-            encoding="utf-8",
-        )
-
-        result = self.run_dry(
-            "--resume-run-id",
-            "previous-run",
-            "--resume-checkpoint",
-            "latest",
-        )
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        command = shlex.split(result.stdout)
-        self.assertEqual(
-            self.command_value(command, "--resume_from_checkpoint"),
-            str(complete),
-        )
-
     def test_small_learning_rate_is_preserved(self):
         result = self.run_dry("--learning-rate", "1e-16")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -357,112 +337,6 @@ class MlflowClient:
             float(self.command_value(shlex.split(result.stdout), "--learning_rate")),
             1e-16,
         )
-
-    def test_pvc_training_cannot_resume_a_release_checkpoint(self) -> None:
-        previous_run = self.runs / "previous-run"
-        self.write_complete_checkpoint(previous_run / "trainer-output" / "checkpoint-40")
-        (previous_run / "mlflow-run-id").write_text("release-run\n", encoding="utf-8")
-        environment = self.runtime_environment(self.fake_runtime_modules())
-        environment["MLFLOW_PARAMS"] = '{"dataset_release_id": "reviewed-release"}'
-
-        result = self.run_runtime(environment, "--resume-run-id", "previous-run")
-
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Training data release differs", result.stderr)
-        self.assertFalse((self.runs / "test-run").exists())
-
-    def test_archive_restore_waits_for_release_identity_validation(self) -> None:
-        reference = {"dataset_release_id": "reviewed", "dataset_manifest_sha256": "a" * 64}
-        for retry in (False, True):
-            for outcome in ("mismatch", "matching", "dry-run"):
-                with self.subTest(retry=retry, outcome=outcome):
-                    run_id = f"restore-{retry}-{outcome}"
-                    source = self.runs / (run_id if retry else f"source-{run_id}")
-                    output = source / "trainer-output"
-                    output.mkdir(parents=True)
-                    (source / "mlflow-run-id").write_text("previous-mlflow-run\n")
-                    checkpoint = output / "checkpoint-40"
-                    partial_checkpoint = retry and outcome == "dry-run"
-                    if partial_checkpoint:
-                        checkpoint.mkdir()
-                    args = Namespace(
-                        runs_root=self.runs, run_id=run_id, dataset_root=self.dataset,
-                        resume_run_id=None if retry else source.name,
-                        resume_runs_root=None, resume_checkpoint="checkpoint-40",
-                        dry_run=outcome == "dry-run",
-                    )
-                    params = dict(reference)
-                    if outcome == "mismatch":
-                        params["dataset_manifest_sha256"] = "b" * 64
-                    client = Mock()
-                    client.get_run.return_value = SimpleNamespace(
-                        data=SimpleNamespace(params=params),
-                        info=SimpleNamespace(experiment_id="experiment"),
-                    )
-
-                    def download(*, artifact_uri, dst_path):
-                        model = Path(dst_path) / "model"
-                        restored = model / "artifacts" / checkpoint.name
-                        self.write_complete_checkpoint(restored)
-                        for name in ("config.json", "preprocessor_config.json"):
-                            (restored / name).touch()
-                        return str(model)
-
-                    downloads = Mock(side_effect=download)
-                    trainer = Mock(return_value=0)
-                    archives = {checkpoint.name: "archived-model"}
-                    with (
-                        patch.dict(os.environ, {"MLFLOW_PUBLIC_URL": "https://mlflow.test"}),
-                        patch("mlflow.artifacts.download_artifacts", downloads),
-                        patch("training_runtime.archived_checkpoints", return_value=archives),
-                        patch("checkpoints.archived_checkpoints", return_value=archives),
-                        patch("training_runtime.validate_runtime"),
-                        patch("training_runtime.get_or_create_mlflow_run", return_value=(client, "previous-mlflow-run")),
-                        patch("training_runtime.run_and_tee", trainer),
-                    ):
-                        def command(_output, resume):
-                            with training_model_directory("", resume, dry_run=args.dry_run) as model:
-                                return ["train", str(resume), str(model)]
-                        if outcome == "mismatch":
-                            with self.assertRaisesRegex(ValueError, "Training data release differs"):
-                                execute_training(args, command, release_reference=reference)
-                        else:
-                            self.assertEqual(execute_training(args, command, release_reference=reference), 0)
-                    if outcome == "matching":
-                        downloads.assert_called_once()
-                        self.assertTrue(checkpoint.is_dir())
-                        trainer.assert_called_once()
-                        self.assertEqual(trainer.call_args.args[0], ["train", str(checkpoint), str(checkpoint)])
-                    else:
-                        downloads.assert_not_called()
-                        trainer.assert_not_called()
-                        client.set_terminated.assert_not_called()
-                        self.assertEqual(
-                            list(output.iterdir()), [checkpoint] if partial_checkpoint else []
-                        )
-                        self.assertEqual((source / "mlflow-run-id").read_text(), "previous-mlflow-run\n")
-                        if not retry:
-                            self.assertFalse((self.runs / run_id).exists())
-
-    def test_completed_run_returns_success_without_running_again(self) -> None:
-        run_root = self.runs / "test-run"
-        run_root.mkdir(parents=True)
-        (run_root / "exit-code").write_text("0\n", encoding="utf-8")
-        trainer_marker = self.root / "trainer-started"
-        self.trainer.write_text(
-            "from pathlib import Path\n"
-            "import os\n"
-            "Path(os.environ['TRAINER_MARKER']).touch()\n",
-            encoding="utf-8",
-        )
-        environment = os.environ.copy()
-        environment["TRAINER_MARKER"] = str(trainer_marker)
-
-        result = self.run_runtime(environment)
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse(trainer_marker.exists())
-        self.assertEqual((run_root / "exit-code").read_text(), "0\n")
 
     def test_required_mlflow_configuration_is_validated(self) -> None:
         fake_modules = self.fake_runtime_modules()
@@ -479,46 +353,33 @@ class MlflowClient:
                 self.assertIn(variable, result.stderr)
                 self.assertFalse(run_id_path.exists())
 
-    def test_retry_resumes_latest_checkpoint_and_reuses_mlflow_run(self) -> None:
-        run_root = self.runs / "test-run"
-        complete = run_root / "trainer-output" / "checkpoint-40"
-        self.write_complete_checkpoint(complete)
-        for name in ("config.json", "preprocessor_config.json"):
-            (complete / name).touch()
-        partial = run_root / "trainer-output" / "checkpoint-50"
-        partial.mkdir()
-        (partial / "model.safetensors").write_text("weights", encoding="utf-8")
-        (run_root / "mlflow-run-id").write_text(
-            "existing-mlflow-run\n",
-            encoding="utf-8",
-        )
-        (run_root / "exit-code").write_text("9\n", encoding="utf-8")
-        (run_root / "train_log.txt").write_text(
-            "first attempt\n",
-            encoding="utf-8",
-        )
-        arguments_file, trainer_run_id_file = self.write_recording_trainer()
-        environment = self.runtime_environment(self.fake_runtime_modules())
-        environment.pop("MLFLOW_EXPERIMENT_NAME")
-        environment["TRAINER_ARGUMENTS_FILE"] = str(arguments_file)
-        environment["TRAINER_RUN_ID_FILE"] = str(trainer_run_id_file)
-
-        result = self.run_runtime(environment, "--model-source", "")
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        arguments = arguments_file.read_text().splitlines()
-        self.assertEqual(
-            self.command_value(arguments, "--resume_from_checkpoint"),
-            str(complete),
-        )
-        self.assertEqual(self.command_value(arguments, "--model_name_or_path"), str(complete))
-        self.assertEqual(trainer_run_id_file.read_text(), "existing-mlflow-run")
-        self.assertFalse(partial.exists())
-        self.assertEqual((run_root / "exit-code").read_text(), "0\n")
-        self.assertEqual(
-            (run_root / "train_log.txt").read_text(),
-            "first attempt\n\n--- retry ---\ntrainer attempt\n",
-        )
+    def test_missing_mlflow_id_starts_fresh_even_with_previous_local_success(self):
+        args = self.remote_args()
+        args.mlflow_run_id = args.resume_mlflow_run_id = None
+        run_root = self.runs / args.run_id
+        old_output = run_root / "trainer-output"
+        self.write_complete_checkpoint(old_output / "checkpoint-40")
+        (run_root / "exit-code").write_text("0")
+        (run_root / "mlflow-run-id").write_text("old-parent")
+        client = Mock()
+        client.get_run.return_value.data.params = {}
+        command = Mock(return_value=["train"])
+        with (
+            patch.dict(os.environ, {"MLFLOW_PUBLIC_URL": "https://mlflow.test"}),
+            patch("training_runtime.validate_runtime"),
+            patch("training_runtime.get_or_create_mlflow_run", return_value=(client, "new")) as create,
+            patch("training_runtime.archived_checkpoints_for_run") as archives,
+            patch("training_runtime.run_and_tee", return_value=0) as launch,
+        ):
+            self.assertEqual(execute_training(args, command), 0)
+        create.assert_called_once_with(args.run_id, None)
+        archives.assert_not_called()
+        launch.assert_called_once()
+        output, checkpoint = command.call_args.args
+        self.assertFalse(list(output.iterdir()))
+        self.assertIsNone(checkpoint)
+        self.assertTrue((old_output / "checkpoint-40").is_dir())
+        self.assertEqual((run_root / "mlflow-run-id").read_text().strip(), "new")
 
     def test_process_status_and_output_are_retained(self) -> None:
         fake_modules = self.fake_runtime_modules()

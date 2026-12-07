@@ -318,8 +318,6 @@ spec:
           - "{{workflow.name}}"
           - --runs-root
           - /runs
-          - --resume-run-id
-          - none
           - --resume-mlflow-run-id
           - "{{workflow.parameters.resume-mlflow-run-id}}"
           - --resume-training-run
