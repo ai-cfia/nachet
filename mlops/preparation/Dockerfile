@@ -44,8 +44,9 @@ USER 10001:10001
 FROM cpu AS registration
 USER root
 RUN uv sync --locked --no-dev --group storage --group fiftyone --no-cache
-COPY preparation/register_fiftyone.py ./
+COPY preparation/register_fiftyone.py preparation/merge_label_sets.py ./
 ENV FIFTYONE_DO_NOT_TRACK=true
 RUN python -c "from importlib.metadata import version; assert version('fiftyone') == '1.22.1'" \
-    && python register_fiftyone.py --help
+    && python register_fiftyone.py --help \
+    && python merge_label_sets.py --help
 USER 10001:10001

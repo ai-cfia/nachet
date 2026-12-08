@@ -1,0 +1,173 @@
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+
+from merge_label_sets import main, merge_label_sets
+
+
+def test_workflow_merges_verified_boxes_in_source_order(fiftyone, review_name):
+    fo = fiftyone
+    dataset = fo.Dataset(review_name)
+    earliest = fo.Detection(
+        label="preferred",
+        bounding_box=[0.1, 0.1, 0.2, 0.2],
+        tags=["verified", "expert"],
+        confidence=0.75,
+        review_note="reviewed",
+    )
+    first_sample = fo.Sample(
+        filepath="/media/first.png",
+        boxes_first=fo.Detections(
+            detections=[
+                earliest,
+                fo.Detection(
+                    label="same-source",
+                    bounding_box=[0.1, 0.1, 0.2, 0.2],
+                    tags=["verified"],
+                ),
+                fo.Detection(label="unverified", bounding_box=[0.6, 0.6, 0.2, 0.2]),
+            ]
+        ),
+        boxes_second=fo.Detections(
+            detections=[
+                fo.Detection(
+                    label="above",
+                    bounding_box=[0.1, 0.1, 0.191, 0.2],
+                    tags=["verified"],
+                ),
+                fo.Detection(
+                    label="exact",
+                    bounding_box=[0.1, 0.1, 0.19, 0.2],
+                    tags=["verified"],
+                ),
+                fo.Detection(
+                    label="below",
+                    bounding_box=[0.1, 0.1, 0.189, 0.2],
+                    tags=["verified"],
+                ),
+            ]
+        ),
+        boxes_third=fo.Detections(
+            detections=[
+                fo.Detection(
+                    label="later-only",
+                    bounding_box=[0.6, 0.6, 0.2, 0.2],
+                    tags=["verified"],
+                ),
+            ]
+        ),
+    )
+    second_sample = fo.Sample(
+        filepath="/media/second.png",
+        boxes_second=fo.Detections(detections=[earliest.copy()]),
+        boxes_third=fo.Detections(detections=[earliest.copy()]),
+    )
+    third_sample = fo.Sample(
+        filepath="/media/third.png",
+        tags=["verified"],
+        boxes_first=fo.Detections(
+            detections=[
+                fo.Detection(label="unverified", bounding_box=[0.1, 0.1, 0.2, 0.2])
+            ]
+        ),
+    )
+    first_id, second_id, third_id = dataset.add_samples(
+        [first_sample, second_sample, third_sample]
+    )
+    source_fields = ["boxes_first", "boxes_second", "boxes_third"]
+    source_snapshot = dataset[first_id].to_dict()
+
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "workflows/label-set-merge-workflow-template.yaml"
+    )
+    spec = yaml.safe_load(path.read_text())["spec"]
+    (template,) = spec["templates"]
+    assert spec["entrypoint"] == template["name"]
+    container = template["container"]
+    assert container["command"] == ["python", "/opt/preparation/merge_label_sets.py"]
+    values = {
+        "dataset-name": review_name,
+        "source-label-sets": json.dumps(source_fields),
+        "combined-label-set": "boxes_combined",
+    }
+    args = []
+    for argument in container["args"]:
+        for parameter, value in values.items():
+            expression = f"""{{{{=sprig.replace("$", "$$", workflow.parameters['{parameter}'])}}}}"""
+            argument = argument.replace(expression, value.replace("$", "$$"))
+        args.append(argument.replace("$$", "$"))
+    main(args)
+
+    dataset.reload()
+    first_sample = dataset[first_id]
+    merged = first_sample.boxes_combined.detections
+    assert [box.label for box in merged] == [
+        "preferred",
+        "same-source",
+        "exact",
+        "below",
+        "later-only",
+    ]
+    assert merged[0].bounding_box == earliest.bounding_box
+    assert merged[0].tags == earliest.tags
+    assert merged[0].confidence == earliest.confidence
+    assert merged[0].review_note == earliest.review_note
+    assert merged[0].id != earliest.id
+    assert [box.label for box in dataset[second_id].boxes_combined.detections] == [
+        "preferred"
+    ]
+    assert dataset[third_id].boxes_combined is None
+    for field in source_fields:
+        assert first_sample.to_dict()[field] == source_snapshot[field]
+
+    merge_label_sets(review_name, ["boxes_second", "boxes_first"], "boxes_reversed")
+    reversed_boxes = dataset[first_id].boxes_reversed.detections
+    assert reversed_boxes[0].label == "above"
+    assert reversed_boxes[0].bounding_box == [0.1, 0.1, 0.191, 0.2]
+    assert all(box.label not in {"preferred", "same-source"} for box in reversed_boxes)
+
+
+def test_merge_refuses_invalid_fields_and_cleans_up_an_interrupted_write(
+    fiftyone, review_name, monkeypatch
+):
+    fo = fiftyone
+    dataset = fo.Dataset(review_name)
+    dataset.add_sample(
+        fo.Sample(
+            filepath="/media/sample.png",
+            boxes_first=fo.Detections(
+                detections=[
+                    fo.Detection(
+                        label="verified",
+                        bounding_box=[0.1, 0.1, 0.2, 0.2],
+                        tags=["verified"],
+                    )
+                ]
+            ),
+        )
+    )
+    original_schema = set(dataset.get_field_schema())
+    with pytest.raises(ValueError, match="already exists"):
+        merge_label_sets(review_name, ["boxes_first"], "boxes_first")
+    with pytest.raises(ValueError, match="must contain FiftyOne Detections"):
+        merge_label_sets(review_name, ["boxes_first", "filepath"], "boxes_combined")
+
+    def interrupt_rename(self, source, destination):
+        assert self.first()[source].detections
+        # FiftyOne renames the stored values before publishing the field schema.
+        self._sample_collection.update_one({}, {"$rename": {source: destination}})
+        raise RuntimeError("interrupted")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(fo.Dataset, "rename_sample_field", interrupt_rename)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            merge_label_sets(review_name, ["boxes_first"], "boxes_combined")
+
+    dataset.reload()
+    assert set(dataset.get_field_schema()) == original_schema
+    dataset.untag_labels("verified", label_fields="boxes_first")
+    assert merge_label_sets(review_name, ["boxes_first"], "boxes_combined") == 0
+    assert dataset.first().boxes_combined is None
