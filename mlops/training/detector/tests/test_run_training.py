@@ -78,6 +78,50 @@ class RunTrainingTest(unittest.TestCase):
                 command.call_args.args[0].parent / "resume/checkpoint-40",
             )
 
+    def test_setup_failure_marks_preinitialized_fresh_run_failed(self):
+        for failing_step in ("runtime validation", "model download"):
+            with self.subTest(failing_step=failing_step):
+                args = self.remote_args()
+                args.resume_mlflow_run_id = None  # Argo initialized a fresh parent.
+                client = Mock()
+                client.get_run.return_value.data.params = {}
+                error = RuntimeError(failing_step)
+                with (
+                    patch.dict(os.environ, {"MLFLOW_PUBLIC_URL": "https://mlflow.test"}),
+                    patch("training_runtime.validate_runtime") as validate,
+                    patch(
+                        "training_runtime.get_or_create_mlflow_run",
+                        return_value=(client, "parent"),
+                    ),
+                    patch("training_runtime.archived_checkpoints_for_run", return_value={}),
+                    patch("training_runtime.run_and_tee") as launch,
+                ):
+                    command = Mock()
+                    if failing_step == "runtime validation":
+                        validate.side_effect = error
+                    else:
+                        command.side_effect = error
+                    with self.assertRaisesRegex(RuntimeError, failing_step):
+                        execute_training(args, command)
+                client.set_terminated.assert_called_once_with("parent", status="FAILED")
+                launch.assert_not_called()
+
+    def test_setup_failure_keeps_resumed_parent_status(self):
+        client = Mock()
+        client.get_run.return_value.data.params = {}
+        with (
+            patch.dict(os.environ, {"MLFLOW_PUBLIC_URL": "https://mlflow.test"}),
+            patch("training_runtime.validate_runtime"),
+            patch(
+                "training_runtime.get_or_create_mlflow_run",
+                return_value=(client, "parent"),
+            ),
+            patch("training_runtime.resolve_mlflow_resume_checkpoint", return_value=None),
+        ):
+            with self.assertRaisesRegex(FileNotFoundError, "no checkpoints are archived"):
+                execute_training(self.remote_args(), Mock())
+        client.set_terminated.assert_not_called()
+
     def test_remote_resume_rejects_dataset_changes_before_restoring(self):
         release = {"dataset_release_id": "pinned", "dataset_manifest_sha256": "abc"}
         cases = (

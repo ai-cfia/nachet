@@ -261,17 +261,19 @@ def execute_training(
         print(shlex.join(command_for_resume(output_path, None)))
         return 0
 
-    mlflow_public_url = required_environment_value("MLFLOW_PUBLIC_URL")
     mlflow_client = None
     try:
-        validate_runtime()
         client, run_id = get_or_create_mlflow_run(args.run_id, existing_id)
         if existing_id is not None and run_id != existing_id:
             raise ValueError("MLflow run initialization returned an unexpected run ID")
-        run = client.get_run(run_id)
-        if existing_id is None:
+        # A fresh run belongs to this workflow even when Argo created it.
+        # A resume takes ownership only after setup succeeds.
+        if not continuing:
             mlflow_client = client
 
+        mlflow_public_url = required_environment_value("MLFLOW_PUBLIC_URL")
+        validate_runtime()
+        run = client.get_run(run_id)
         _record_training_data(
             client, run_id, run.data.params, args.run_id, release_reference,
             existing_parent=existing_id is not None, continuing=continuing,
