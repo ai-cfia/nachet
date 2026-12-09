@@ -1,0 +1,73 @@
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: nachet-label-set-merge
+  namespace: argo-workflows
+  labels:
+    app.kubernetes.io/name: nachet-label-set-merge
+    app.kubernetes.io/part-of: nachet
+spec:
+  entrypoint: merge-label-sets
+  serviceAccountName: argo-workflow
+  arguments:
+    parameters:
+      - name: dataset-name
+        description: FiftyOne dataset containing the source detection fields.
+      - name: source-label-sets
+        description: JSON array of detection field names, with the preferred source first.
+      - name: combined-label-set
+        description: Name of the new detection field in the same dataset.
+      - name: registration-image
+        description: FiftyOne preparation image. Use a digest to pin it.
+        value: ghcr.io/ai-cfia/nachet-preparation-registration:main
+  synchronization:
+    mutexes:
+      - name: nachet-label-set-merge
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  volumes:
+    - name: tmp
+      emptyDir: {}
+  templates:
+    - name: merge-label-sets
+      container:
+        image: "{{workflow.parameters.registration-image}}"
+        imagePullPolicy: Always
+        command: [python, /opt/preparation/merge_label_sets.py]
+        # Escape dollar signs so Kubernetes passes names literally.
+        args:
+          - >-
+            --dataset={{=sprig.replace("$", "$$", workflow.parameters['dataset-name'])}}
+          - >-
+            --source-label-sets={{=sprig.replace("$", "$$", workflow.parameters['source-label-sets'])}}
+          - >-
+            --combined-label-set={{=sprig.replace("$", "$$", workflow.parameters['combined-label-set'])}}
+        env:
+          - name: FIFTYONE_DATABASE_URI
+            valueFrom:
+              secretKeyRef:
+                name: nachet-preparation-cold-s3
+                key: FIFTYONE_DATABASE_URI
+          - name: FIFTYONE_DATABASE_NAME
+            valueFrom:
+              secretKeyRef:
+                name: nachet-preparation-cold-s3
+                key: FIFTYONE_DATABASE_NAME
+                optional: true
+        resources:
+          requests: {cpu: 250m, memory: 1Gi}
+          limits: {cpu: "1", memory: 4Gi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
