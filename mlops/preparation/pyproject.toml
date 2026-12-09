@@ -1,6 +1,6 @@
 [project]
 name = "nachet-preparation"
-version = "1.0.2"
+version = "1.0.3"
 description = "Dataset preparation commands"
 requires-python = ">=3.12,<3.13"
 dependencies = [

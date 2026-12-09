@@ -1,13 +1,18 @@
 import json
+import logging
 from pathlib import Path
+from threading import Event
 
 import pytest
 import yaml
 
+import merge_label_sets as label_merge
 from merge_label_sets import main, merge_label_sets
 
 
-def test_workflow_merges_verified_boxes_in_source_order(fiftyone, review_name):
+def test_workflow_merges_verified_boxes_in_source_order(
+    fiftyone, review_name, caplog, monkeypatch
+):
     fo = fiftyone
     dataset = fo.Dataset(review_name)
     earliest = fo.Detection(
@@ -99,7 +104,46 @@ def test_workflow_merges_verified_boxes_in_source_order(fiftyone, review_name):
             expression = f"""{{{{=sprig.replace("$", "$$", workflow.parameters['{parameter}'])}}}}"""
             argument = argument.replace(expression, value.replace("$", "$$"))
         args.append(argument.replace("$$", "$"))
-    main(args)
+    publishing = Event()
+    publish_reported = Event()
+    rename_field = fo.Dataset.rename_sample_field
+    log_info = label_merge.logger.info
+
+    def wait_for_progress_before_rename(self, source, destination):
+        publishing.set()
+        assert publish_reported.wait(timeout=5)
+        rename_field(self, source, destination)
+
+    def signal_publish_progress(message, *args):
+        log_info(message, *args)
+        if publishing.is_set() and "publishing the combined field" in args:
+            publish_reported.set()
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(label_merge, "PROGRESS_INTERVAL_SECONDS", 0.01)
+        scoped.setattr(
+            fo.Dataset, "rename_sample_field", wait_for_progress_before_rename
+        )
+        scoped.setattr(label_merge.logger, "info", signal_publish_progress)
+        with caplog.at_level(logging.INFO, logger=label_merge.__name__):
+            main(args)
+    messages = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == label_merge.__name__ and record.levelno == logging.INFO
+    ]
+    assert messages[0] == (
+        f"Starting label-set merge on dataset {review_name!r} "
+        f"from {source_fields!r} into 'boxes_combined'"
+    )
+    assert (
+        f"Label-set merge progress on dataset {review_name!r}: "
+        "publishing the combined field (3 samples written)"
+    ) in messages
+    assert messages[-1] == (
+        f"Completed label-set merge on dataset {review_name!r}: "
+        "copied 6 verified detections to 'boxes_combined'"
+    )
 
     dataset.reload()
     first_sample = dataset[first_id]
