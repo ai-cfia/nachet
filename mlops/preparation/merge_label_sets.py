@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 type Box = tuple[Decimal, Decimal, Decimal, Decimal]
 
 VERIFIED_TAG = "verified"
+IOU_THRESHOLD = Decimal("0.95")
 logger = logging.getLogger(__name__)
 
 
@@ -48,7 +49,7 @@ def _same_object(first: Box, second: Box) -> bool:
 
     intersection = intersection_width * intersection_height
     union = width1 * height1 + width2 * height2 - intersection
-    return 20 * intersection > 19 * union
+    return intersection > IOU_THRESHOLD * union
 
 
 def _merge_sample(sample: SampleView, source_fields: list[str]) -> list[fo.Detection]:
