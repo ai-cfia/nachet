@@ -185,12 +185,17 @@ def training_parser(
     parser.add_argument(
         "--resume-training-run",
         default=None,
-        help="checkpoint-producing workflow, defaulting to the MLflow parent run name",
+        help="restrict checkpoint selection to this producing workflow",
     )
     parser.add_argument(
         "--mlflow-run-id",
         default=None,
         help=argparse.SUPPRESS,
+    )
+    parser.add_argument("--mlflow-child-run-name", help="MLflow child run display name")
+    parser.add_argument("--mlflow-child-run-id", help="MLflow child run to continue")
+    parser.add_argument(
+        "--mlflow-child-run-description", help="description for the MLflow child run"
     )
     parser.add_argument(
         "--resume-checkpoint",

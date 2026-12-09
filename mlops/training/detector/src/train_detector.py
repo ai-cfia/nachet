@@ -94,6 +94,7 @@ import mlflow
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from checkpoints import RecoverCheckpointArchives  # noqa: E402
 from training_release import load_training_release, stream_media  # noqa: E402
+from training_runtime import log_training_params, start_training_run  # noqa: E402
 
 
 logger = logging.getLogger(__name__)
@@ -959,10 +960,9 @@ def train_detector(
         threshold=0.0,
     )
     mlflow.autolog()
-    # MLflow parameters cannot change within a run; give each attempt a child run.
-    with mlflow.start_run(), mlflow.start_run(nested=True):
+    with start_training_run():
         if released_data is not None:
-            mlflow.log_params(released_data.registration.training_reference())
+            log_training_params(released_data.registration.training_reference())
 
         trainer = DetectionEvaluationTrainer(
             model=model,
@@ -1001,7 +1001,7 @@ def train_detector(
             if getattr(data_args, "dataset_config", None):
                 mlflow.log_artifact(data_args.dataset_config, artifact_path="config")
             # a few key params for filtering runs in the UI
-            mlflow.log_params({
+            log_training_params({
                 "num_classes": len(id2label),
                 "base_model": model_args.model_name_or_path,
             })

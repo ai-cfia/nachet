@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 from contextlib import nullcontext
+from hashlib import sha256
 from pathlib import Path
 
 import mlflow
@@ -20,6 +21,9 @@ logger = logging.getLogger(__name__)
 
 CHECKPOINT_PATTERN = re.compile(r"^checkpoint-([1-9][0-9]*)$")
 MAX_CHECKPOINT_SELECTIONS = 3
+TRAINING_WORKFLOW_ENV = "NACHET_TRAINING_WORKFLOW"
+TRAINING_WORKFLOW_TAG = "nachet.training.workflow"
+PARENT_RUN_TAG = "mlflow.parentRunId"
 REQUIRED_CHECKPOINT_FILES = (
     "optimizer.pt",
     "rng_state.pth",
@@ -31,6 +35,11 @@ MODEL_WEIGHT_FILES = (
     "model.safetensors",
     "pytorch_model.bin",
 )
+
+
+def resume_archive_tag(training_run: str) -> str:
+    """Return the tag holding the source archive for a completed continuation."""
+    return f"nachet.training.resume.{sha256(training_run.encode()).hexdigest()}"
 
 
 def checkpoint_is_complete(path: Path) -> bool:
@@ -70,34 +79,41 @@ def list_checkpoints(trainer_output: Path) -> list[str]:
 
 
 def archived_checkpoints_for_run(
-    mlflow_run_id: str, training_run: str
+    mlflow_run_id: str,
+    training_run: str | None,
+    *,
+    child_run_id: str | None = None,
 ) -> dict[str, str]:
-    """Find ready checkpoint archives produced by one training workflow."""
+    """Find ready checkpoint archives for a workflow or child run."""
     client = mlflow.MlflowClient()
     parent = client.get_run(mlflow_run_id)
-    # Trainer autologging creates one child run per attempt.
     runs = [parent]
-    token = None
-    while True:
-        page = client.search_runs(
-            [parent.info.experiment_id],
-            filter_string=f"tags.`mlflow.parentRunId` = '{parent.info.run_id}'",
-            page_token=token,
-        )
-        runs.extend(page)
-        token = page.token
-        if not token:
-            break
-    # Parent runs can be shared by continuations, and each can save checkpoint-N.
-    sources = [
-        run.info.run_id
+    if child_run_id is not None:
+        runs = [client.get_run(child_run_id)]
+    else:
+        token = None
+        while True:
+            page = client.search_runs(
+                [parent.info.experiment_id],
+                filter_string=f"tags.`{PARENT_RUN_TAG}` = '{parent.info.run_id}'",
+                page_token=token,
+            )
+            runs.extend(page)
+            token = page.token
+            if not token:
+                break
+    # Older checkpoints can only be traced through their run's original output path.
+    sources = {
+        run.info.run_id: Path(run.data.params.get("output_dir", "")).parts[-2:]
         for run in runs
-        if Path(run.data.params.get("output_dir", "")).parts[-2:]
-        == (training_run, "trainer-output")
-    ]
-    if not sources:
-        return {}
+    }
     source_ids = ", ".join(f"'{run_id}'" for run_id in sources)
+    reference = (
+        parent.data.tags.get(resume_archive_tag(training_run))
+        if training_run is not None and child_run_id is None
+        else None
+    )
+    source_archive = None
     models = {}
     token = None
     while True:
@@ -108,17 +124,30 @@ def archived_checkpoints_for_run(
         )
         for model in page:
             if (
-                model.status == mlflow.entities.LoggedModelStatus.READY
-                and CHECKPOINT_PATTERN.fullmatch(model.name)
-                and (
-                    model.name not in models
-                    or model.creation_timestamp > models[model.name].creation_timestamp
-                )
+                model.status != mlflow.entities.LoggedModelStatus.READY
+                or CHECKPOINT_PATTERN.fullmatch(model.name) is None
+            ):
+                continue
+            if reference == f"{model.name}:{model.model_id}":
+                source_archive = {model.name: model.model_id}
+            workflow = model.tags.get(TRAINING_WORKFLOW_TAG)
+            if training_run is not None and (
+                workflow != training_run
+                if workflow is not None
+                else sources.get(model.source_run_id) != (training_run, "trainer-output")
+            ):
+                continue
+            if (
+                model.name not in models
+                or model.creation_timestamp > models[model.name].creation_timestamp
             ):
                 models[model.name] = model
         token = page.token
         if not token:
             break
+    if not models and source_archive is not None:
+        # A continuation at its final epoch may produce no further checkpoints.
+        return source_archive
     return {name: model.model_id for name, model in models.items()}
 
 
@@ -183,18 +212,16 @@ def resolve_checkpoint(
 
 
 class RecoverCheckpointArchives(TrainerCallback):
-    """LOCAL_ONLY -> MLflow READY -> eligible for Trainer's normal retention.
-
-    Native MLflow on_save owns new uploads. This callback runs after its setup
-    and recovers interrupted uploads before a retry can save or rotate again.
-    An upload error stops training, leaving the complete local checkpoint.
-    """
+    """Archive workflow checkpoints and recover interrupted uploads on retry."""
 
     def on_train_begin(self, args, state, control, **kwargs):
         if (
             not state.is_world_process_zero
             or "mlflow" not in args.report_to
-            or os.getenv("HF_MLFLOW_LOG_ARTIFACTS", "").upper() not in ENV_VARS_TRUE_VALUES
+            or not (
+                os.getenv(TRAINING_WORKFLOW_ENV)
+                or os.getenv("HF_MLFLOW_LOG_ARTIFACTS", "").upper() in ENV_VARS_TRUE_VALUES
+            )
         ):
             return
         output = Path(args.output_dir)
@@ -205,11 +232,25 @@ class RecoverCheckpointArchives(TrainerCallback):
         for checkpoint in checkpoints:
             if checkpoint.name not in archives:
                 logger.info("Recovering checkpoint archive: %s", checkpoint.name)
-                mlflow.pyfunc.log_model(
-                    name=checkpoint.name,
-                    artifacts={"model_path": str(checkpoint)},
-                    python_model=mlflow.pyfunc.PythonModel(),
-                )
+                self._archive(checkpoint)
+
+    def on_save(self, args, state, control, **kwargs):
+        if (
+            state.is_world_process_zero
+            and "mlflow" in args.report_to
+            and os.getenv(TRAINING_WORKFLOW_ENV)
+        ):
+            self._archive(Path(args.output_dir) / f"checkpoint-{state.global_step}")
+
+    @staticmethod
+    def _archive(checkpoint: Path) -> None:
+        workflow = os.getenv(TRAINING_WORKFLOW_ENV)
+        mlflow.pyfunc.log_model(
+            name=checkpoint.name,
+            artifacts={"model_path": str(checkpoint)},
+            python_model=mlflow.pyfunc.PythonModel(),
+            tags={TRAINING_WORKFLOW_TAG: workflow} if workflow else None,
+        )
 
 
 def parse_checkpoint_options(value: str) -> list[str]:

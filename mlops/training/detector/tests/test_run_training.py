@@ -32,6 +32,10 @@ with patch("stage_training_model.base_model_directory", return_value=nullcontext
 MODEL_SOURCE = "s3://test-model-bucket/fixtures/checkpoint/"
 
 
+class EmptyRunPage(list):
+    token = None
+
+
 class RunTrainingTest(unittest.TestCase):
     def remote_args(self) -> Namespace:
         return Namespace(
@@ -43,9 +47,12 @@ class RunTrainingTest(unittest.TestCase):
 
     def test_remote_retry_prefers_current_workflow_checkpoint(self):
         client = Mock()
+        client.search_runs.return_value = EmptyRunPage()
+        client.get_logged_model.return_value.source_run_id = "parent"
+        client.create_run.return_value.data.params = {}
         client.get_run.return_value = SimpleNamespace(
-            info=SimpleNamespace(experiment_id="experiment", run_name="source"),
-            data=SimpleNamespace(params={}),
+            info=SimpleNamespace(run_id="parent", experiment_id="experiment", run_name="source"),
+            data=SimpleNamespace(params={}, tags={}),
         )
         command = Mock(return_value=["train"])
         args = self.remote_args()
@@ -84,7 +91,10 @@ class RunTrainingTest(unittest.TestCase):
                 args = self.remote_args()
                 args.resume_mlflow_run_id = None  # Argo initialized a fresh parent.
                 client = Mock()
+                client.search_runs.return_value = EmptyRunPage()
                 client.get_run.return_value.data.params = {}
+                client.get_run.return_value.data.tags = {}
+                client.get_run.return_value.info.run_name = args.run_id
                 error = RuntimeError(failing_step)
                 with (
                     patch.dict(os.environ, {"MLFLOW_PUBLIC_URL": "https://mlflow.test"}),
@@ -108,7 +118,9 @@ class RunTrainingTest(unittest.TestCase):
 
     def test_setup_failure_keeps_resumed_parent_status(self):
         client = Mock()
+        client.search_runs.return_value = EmptyRunPage()
         client.get_run.return_value.data.params = {}
+        client.get_run.return_value.data.tags = {}
         with (
             patch.dict(os.environ, {"MLFLOW_PUBLIC_URL": "https://mlflow.test"}),
             patch("training_runtime.validate_runtime"),
@@ -116,7 +128,7 @@ class RunTrainingTest(unittest.TestCase):
                 "training_runtime.get_or_create_mlflow_run",
                 return_value=(client, "parent"),
             ),
-            patch("training_runtime.resolve_mlflow_resume_checkpoint", return_value=None),
+            patch("training_runtime.archived_checkpoints_for_run", return_value={}),
         ):
             with self.assertRaisesRegex(FileNotFoundError, "no checkpoints are archived"):
                 execute_training(self.remote_args(), Mock())
@@ -133,8 +145,10 @@ class RunTrainingTest(unittest.TestCase):
         for source, existing, requested in cases:
             with self.subTest(source=source, existing=existing, requested=requested):
                 client = Mock()
+                client.search_runs.return_value = EmptyRunPage()
                 client.get_run.return_value = SimpleNamespace(
-                    data=SimpleNamespace(params=existing)
+                    info=SimpleNamespace(experiment_id="experiment", run_name="source"),
+                    data=SimpleNamespace(params=existing, tags={}),
                 )
                 with (
                     patch.dict(os.environ, {"MLFLOW_PUBLIC_URL": "https://mlflow.test"}),
@@ -279,23 +293,33 @@ from types import SimpleNamespace
 class _Experiment:
     experiment_id = "fake-experiment-id"
 
-class _Info:
-    run_id = "fake-run-id"
-    experiment_id = "fake-experiment-id"
-
 class _Run:
-    info = _Info()
-    data = SimpleNamespace(params=json.loads(os.environ.get("MLFLOW_PARAMS", "{}")))
+    def __init__(self, run_id, tags=None):
+        tags = tags or {}
+        self.info = SimpleNamespace(
+            run_id=run_id, experiment_id="fake-experiment-id", lifecycle_stage="active",
+            run_name=tags.get("mlflow.runName", run_id),
+        )
+        self.data = SimpleNamespace(
+            params=json.loads(os.environ.get("MLFLOW_PARAMS", "{}")), tags=tags,
+        )
+
+class _EmptyRunPage(list):
+    token = None
 
 def set_experiment(_name):
     return _Experiment()
 
 class MlflowClient:
     def create_run(self, _experiment_id, tags=None):
-        return _Run()
+        run_id = "fake-child-id" if "mlflow.parentRunId" in tags else "fake-run-id"
+        return _Run(run_id, tags)
 
-    def get_run(self, _run_id):
-        return _Run()
+    def get_run(self, run_id):
+        return _Run(run_id)
+
+    def search_runs(self, *args, **kwargs):
+        return _EmptyRunPage()
 
     def log_param(self, *args):
         pass
@@ -405,7 +429,10 @@ class MlflowClient:
         (run_root / "exit-code").write_text("0")
         (run_root / "mlflow-run-id").write_text("old-parent")
         client = Mock()
+        client.search_runs.return_value = EmptyRunPage()
         client.get_run.return_value.data.params = {}
+        client.get_run.return_value.data.tags = {}
+        client.create_run.return_value.data.params = {}
         command = Mock(return_value=["train"])
         with (
             patch.dict(os.environ, {"MLFLOW_PUBLIC_URL": "https://mlflow.test"}),
@@ -466,8 +493,11 @@ class MlflowClient:
 
                 self.assertEqual(result.returncode, exit_code, result.stderr)
                 run_root = self.runs / run_id
-                self.assertEqual(trainer_run_id_file.read_text(), "fake-run-id")
-                self.assertEqual(artifact_logging_file.read_text(), "TRUE")
+                self.assertEqual(trainer_run_id_file.read_text(), "fake-child-id")
+                self.assertEqual(artifact_logging_file.read_text(), "FALSE")
+                self.assertEqual(
+                    (run_root / "mlflow-child-run-id").read_text(), "fake-child-id\n"
+                )
                 self.assertEqual(
                     (run_root / "mlflow-run-id").read_text(),
                     "fake-run-id\n",
@@ -481,7 +511,7 @@ class MlflowClient:
                 )
                 self.assertEqual(
                     status_file.read_text().splitlines(),
-                    ["FINISHED" if exit_code == 0 else "FAILED"],
+                    ["FINISHED" if exit_code == 0 else "FAILED"] * 2,
                 )
                 self.assertEqual(
                     (run_root / "exit-code").read_text(),

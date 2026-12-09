@@ -42,8 +42,8 @@ the workflow schedules a GPU pod. RT-DETR reads the reviewed detection PNGs and
 boxes. Swin reads the published crops and their labels. Both use the declared
 train and validation splits, reserve the test split, and assign class indices
 by sorted reviewed COCO category ID. Training streams verified media by batch
-from S3 without a local image cache. The parent MLflow runs and training attempts
-record `dataset_name`, `dataset_version`, and `dataset_manifest_sha256`.
+from S3 without a local image cache. The parent and child MLflow runs record
+`dataset_name`, `dataset_version`, and `dataset_manifest_sha256`.
 
 Leave the release parameters empty to use the existing PVC dataset inputs.
 
@@ -61,9 +61,42 @@ export-image=ghcr.io/ai-cfia/nachet-export@sha256:<digest>
 Use the detector trainer repository for detector runs. Training passes both
 references to model release and export when it calls those workflows. For a
 standalone run, enter the same references on the release or export submission
-form. With no override, the workflow uses `:main` for the selected model kind
-and for export. Digest pins use `IfNotPresent` to reuse the exact cached image
-when available. Tagged references use `Always` to check the registry at startup.
+form. Use a trainer image that supports the tracking inputs in the submitted
+workflow template. With no override, the workflow uses `:main` for the selected
+model kind and for export. Digest pins use `IfNotPresent` to reuse the exact
+cached image when available. Tagged references use `Always` to check the
+registry at startup.
+
+## MLflow tracking and resume
+
+Both training workflows accept `mlflow-experiment-name`, `mlflow-run-name`, and
+`mlflow-child-run-name`. A name selects an existing item or creates it. Parent
+names are scoped to the experiment, and child names are scoped to the parent.
+The default experiment depends on the trainer, and both run names default to
+the Argo workflow name.
+
+Use `mlflow-experiment-id`, `mlflow-run-id`, or `mlflow-child-run-id` to
+select an existing item by ID. A child ID also identifies its parent and
+experiment. If you provide both a name and an ID for the same item, they must
+match. Use IDs to distinguish runs with the same name.
+
+Set `mlflow-experiment-description`, `mlflow-run-description`, or
+`mlflow-child-run-description` to replace that item's description. Leave a
+description blank to keep its current value.
+
+Argo retries reuse the same child. To resume a failed child in a new workflow,
+enter its `mlflow-child-run-id` or select its parent and provide its child
+name. Training uses the latest ready checkpoint from that child by default.
+Set `resume-checkpoint` to select a step, and use `resume-training-run` to
+restrict the search to the workflow that saved it. Use the same pinned dataset
+release as the source. If the child failed before archiving a checkpoint, the
+default retry restarts training in the same child. MLflow retains that child's
+original parameters and adds the new metrics and checkpoints.
+
+Existing submissions can still use `resume-mlflow-run-id` with
+`resume-training-run` and `resume-checkpoint`. When the selected checkpoint
+comes from a failed child, the continuation reuses that child. A continuation
+from a successful child can use a new child under the same parent.
 
 ## Training checkpoints
 
@@ -73,17 +106,13 @@ profile keeps the two most recent checkpoints locally; the smoke profile keeps
 one. `checkpoint-retention` can override this count.
 
 The review dropdown includes successfully archived checkpoints from that
-workflow's MLflow attempts, even after local rotation removes them. Evaluation,
+workflow, even after local rotation removes them. Evaluation,
 export, and release download the selected archive into their own pod.
 Standalone export takes the MLflow parent run ID, the producing workflow
 name (`training-run`), and the checkpoint name.
 
-To continue training, set `resume-mlflow-run-id` and choose a
-`resume-checkpoint` by name or use `latest`. Set `resume-training-run` to the
-workflow that produced the checkpoint if it differs from the MLflow parent
-run name. Use the same pinned dataset release as the source run. Retries
-prefer the newest archived checkpoint from the current workflow. Checkpoints
-that were only saved locally are unavailable after the pod is removed.
+Retries prefer the newest archived checkpoint from the current workflow.
+Checkpoints that were only saved locally are unavailable after the pod is removed.
 
 Local completeness is derived from the checkpoint's files. MLflow's READY
 status identifies available archives; there is no second persisted status
