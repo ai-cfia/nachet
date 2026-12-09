@@ -76,26 +76,11 @@ class ClassifierCommandTest(unittest.TestCase):
                 self.assertTrue(actual.is_absolute())
                 self.assertEqual(actual.resolve(), expected.resolve())
 
-    def test_smoke_inputs_overrides_and_resume(self):
+    def test_smoke_inputs_and_overrides(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             for name in ("Training", "Validation", "model"):
                 (root / name).mkdir()
-            source = root / "runs" / "previous"
-            checkpoint = source / "trainer-output" / "checkpoint-2"
-            checkpoint.mkdir(parents=True)
-            for name in (
-                "model.safetensors",
-                "optimizer.pt",
-                "scheduler.pt",
-                "rng_state.pth",
-                "trainer_state.json",
-                "training_args.bin",
-                "config.json",
-                "preprocessor_config.json",
-            ):
-                (checkpoint / name).touch()
-            (source / "mlflow-run-id").write_text("existing-run\n")
             arguments = [
                 sys.executable,
                 "-c",
@@ -114,8 +99,8 @@ class ClassifierCommandTest(unittest.TestCase):
                 "new",
                 "--runs-root",
                 str(root / "runs"),
-                "--resume-run-id",
-                "previous",
+                "--model-source",
+                "s3://test-bucket/model/",
                 "--batch-size",
                 "3",
                 "--dry-run",
@@ -129,8 +114,7 @@ class ClassifierCommandTest(unittest.TestCase):
                 "--num_train_epochs": "1",
                 "--save_total_limit": "1",
                 "--per_device_train_batch_size": "3",
-                "--resume_from_checkpoint": str(checkpoint),
-                "--model_name_or_path": str(checkpoint),
+                "--model_name_or_path": str(root / "model"),
             }.items():
                 self.assertEqual(command[command.index(flag) + 1], value)
             self.assertNotIn("--dataset_config", command)
