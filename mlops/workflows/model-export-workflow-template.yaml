@@ -12,9 +12,9 @@ spec:
   serviceAccountName: argo-workflow
   arguments:
     parameters:
-      - name: trainer-image
-        description: Full trainer image reference. Defaults to the main build for model-kind.
-        value: ""
+      - name: utility-image
+        description: Full utility image reference. Use a digest to pin the build.
+        value: ghcr.io/ai-cfia/nachet-utility:main
       - name: export-image
         description: Full export image reference. Use a digest to pin the build.
         value: ghcr.io/ai-cfia/nachet-export:main
@@ -36,8 +36,8 @@ spec:
       inputs:
         parameters:
           - name: model-kind
-          - name: trainer-image
-            default: ""
+          - name: utility-image
+            default: ghcr.io/ai-cfia/nachet-utility:main
           - name: export-image
             default: ghcr.io/ai-cfia/nachet-export:main
           - name: mlflow-run-id
@@ -50,10 +50,8 @@ spec:
             template: export
             arguments:
               parameters:
-                - name: model-kind
-                  value: "{{inputs.parameters.model-kind}}"
-                - name: trainer-image
-                  value: "{{=sprig.default('ghcr.io/ai-cfia/nachet-' + inputs.parameters['model-kind'] + '-trainer:main', inputs.parameters['trainer-image'])}}"
+                - name: utility-image
+                  value: "{{inputs.parameters.utility-image}}"
                 - name: export-image
                   value: "{{inputs.parameters.export-image}}"
                 - name: mlflow-run-id
@@ -69,10 +67,8 @@ spec:
             when: "{{=inputs.parameters['model-kind'] == 'classifier'}}"
             arguments:
               parameters:
-                - name: model-kind
-                  value: "{{inputs.parameters.model-kind}}"
-                - name: trainer-image
-                  value: "{{=sprig.default('ghcr.io/ai-cfia/nachet-' + inputs.parameters['model-kind'] + '-trainer:main', inputs.parameters['trainer-image'])}}"
+                - name: utility-image
+                  value: "{{inputs.parameters.utility-image}}"
                 - name: export-image
                   value: "{{inputs.parameters.export-image}}"
                 - name: mlflow-run-id
@@ -85,8 +81,7 @@ spec:
     - name: export
       inputs:
         parameters:
-          - name: model-kind
-          - name: trainer-image
+          - name: utility-image
           - name: export-image
           - name: mlflow-run-id
           - name: training-run
@@ -94,9 +89,9 @@ spec:
           - name: quantize
       initContainers:
         - name: stage-checkpoint
-          image: "{{inputs.parameters.trainer-image}}"
+          image: "{{inputs.parameters.utility-image}}"
           imagePullPolicy: >-
-            {{=inputs.parameters['trainer-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
+            {{=inputs.parameters['utility-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
           command: [python, -m, checkpoints]
           args:
             - --run-id
@@ -161,17 +156,16 @@ spec:
     - name: prepare-browser
       inputs:
         parameters:
-          - name: model-kind
-          - name: trainer-image
+          - name: utility-image
           - name: export-image
           - name: mlflow-run-id
           - name: training-run
           - name: checkpoint
       initContainers:
         - name: stage-checkpoint
-          image: "{{inputs.parameters.trainer-image}}"
+          image: "{{inputs.parameters.utility-image}}"
           imagePullPolicy: >-
-            {{=inputs.parameters['trainer-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
+            {{=inputs.parameters['utility-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
           command: [python, -m, checkpoints]
           args:
             - --run-id

@@ -18,7 +18,7 @@ import yaml
 from mlflow import MlflowClient
 from mlops.export import ModelRelease
 from mlops.export.tests.test_export_model import save_tiny_detector, save_tiny_swin
-from mlops.training.checkpoints import REQUIRED_CHECKPOINT_FILES
+from mlops.training.checkpoints import REQUIRED_CHECKPOINT_FILES, TRAINING_WORKFLOW_TAG
 from PIL import Image
 from transformers import RTDetrImageProcessor, ViTImageProcessor
 
@@ -184,11 +184,19 @@ class ReleaseWorkflowTest(unittest.TestCase):
                 mlflow.start_run(run_id=parent.info.run_id),
                 mlflow.start_run(experiment_id=experiment, nested=True),
             ):
-                mlflow.log_param("output_dir", "/runs/training/trainer-output")
+                # The detector fixture uses a new tagged archive from a reused child.
+                legacy_archive = kind == "classifier"
+                output_workflow = "training" if legacy_archive else "earlier-training"
+                mlflow.log_param(
+                    "output_dir", f"/runs/{output_workflow}/trainer-output"
+                )
                 mlflow.pyfunc.log_model(
                     name="checkpoint-1",
                     artifacts={"model_path": str(checkpoint)},
                     python_model=mlflow.pyfunc.PythonModel(),
+                    tags=None
+                    if legacy_archive
+                    else {TRAINING_WORKFLOW_TAG: "training"},
                 )
         finally:
             mlflow.set_tracking_uri(previous_tracking_uri)
@@ -221,15 +229,21 @@ class ReleaseWorkflowTest(unittest.TestCase):
         export_env = {
             "PATH": str(export_python.parent) + os.pathsep + os.environ["PATH"]
         }
+        utility_python = Path(os.environ.get("NACHET_UTILITY_PYTHON", sys.executable))
+        utility_env = {
+            "PATH": str(utility_python.parent) + os.pathsep + os.environ["PATH"],
+            "PYTHONPATH": str(MLOPS / "training"),
+            "MLFLOW_TRACKING_URI": trainer_env["MLFLOW_TRACKING_URI"],
+        }
         self.run_container(
             self.templates["check-selection"],
             parameters,
             MLOPS / "training",
-            trainer_env,
+            utility_env,
         )
         stage = self.export_templates["export"]["initContainers"][0]
         self.run_container(
-            {"container": stage}, parameters, MLOPS / "training", trainer_env
+            {"container": stage}, parameters, MLOPS / "training", utility_env
         )
         staged = self.root / "checkpoint/checkpoint-1/model.safetensors"
         self.assertEqual(
@@ -359,6 +373,35 @@ class ReleaseWorkflowTest(unittest.TestCase):
             env = template.get("container", {}).get("env", [])
             has_token = any(setting["name"] == "HF_TOKEN" for setting in env)
             self.assertEqual(has_token, name == "publish")
+
+    def test_utility_image_is_forwarded_to_checkpoint_and_publication_steps(self):
+        """Check digest pin propagation across release and export templates."""
+        utility_image = "{{inputs.parameters.utility-image}}"
+        for templates, name in (
+            (self.templates, "release-selected"),
+            (self.templates, "release-model"),
+            (self.export_templates, "export-model"),
+        ):
+            for group in templates[name]["steps"]:
+                step = group[0]
+                if step.get("template", step["name"]) in {
+                    "checkpoint-review",
+                    "publication-review",
+                }:
+                    continue
+                self.assertIn(
+                    {"name": "utility-image", "value": utility_image},
+                    step["arguments"]["parameters"],
+                )
+        for template in (
+            self.templates["evaluate-converted"],
+            self.templates["publish"],
+            self.export_templates["export"],
+            self.export_templates["prepare-browser"],
+        ):
+            self.assertEqual(template["initContainers"][0]["image"], utility_image)
+        for name in ("check-selection", "publish"):
+            self.assertEqual(self.templates[name]["container"]["image"], utility_image)
 
 
 if __name__ == "__main__":

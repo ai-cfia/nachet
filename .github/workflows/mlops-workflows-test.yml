@@ -7,11 +7,13 @@ on:
     paths:
       - "mlops/workflows/**"
       - "mlops/export/**"
+      - "mlops/utility/**"
       - "mlops/training/**"
       - "mlops/datasets/**"
       - "mlops/blob/**"
       - ".github/workflows/mlops-workflows-test.yml"
       - ".github/workflows/mlops-export-build.yml"
+      - ".github/workflows/mlops-utility-build.yml"
       - ".github/workflows/mlops-training-build.yml"
       - ".github/workflows/frontend-build.yml"
       - ".github/workflows/backend-build.yml"
@@ -22,11 +24,13 @@ on:
     paths:
       - "mlops/workflows/**"
       - "mlops/export/**"
+      - "mlops/utility/**"
       - "mlops/training/**"
       - "mlops/datasets/**"
       - "mlops/blob/**"
       - ".github/workflows/mlops-workflows-test.yml"
       - ".github/workflows/mlops-export-build.yml"
+      - ".github/workflows/mlops-utility-build.yml"
       - ".github/workflows/mlops-training-build.yml"
       - ".github/workflows/frontend-build.yml"
       - ".github/workflows/backend-build.yml"
@@ -52,6 +56,7 @@ jobs:
       OMP_NUM_THREADS: "1"
       MKL_NUM_THREADS: "1"
       NACHET_EXPORT_PYTHON: ${{ github.workspace }}/mlops/export/.venv/bin/python
+      NACHET_UTILITY_PYTHON: ${{ github.workspace }}/mlops/utility/.venv/bin/python
       NACHET_CLASSIFIER_PYTHON: ${{ github.workspace }}/mlops/training/classifier/.venv/bin/python
       NACHET_DETECTOR_PYTHON: ${{ github.workspace }}/mlops/training/detector/.venv/bin/python
       NACHET_DATASET_PYTHON: ${{ github.workspace }}/mlops/datasets/.venv/bin/python
@@ -92,6 +97,7 @@ jobs:
       - name: Install test environments
         run: |
           uv sync --locked --project mlops/export --no-dev
+          uv sync --locked --project mlops/utility --no-dev
           uv sync --locked --project mlops/datasets
           for trainer in classifier detector; do
             uv sync --locked --project "mlops/training/$trainer" --no-dev --group test
@@ -108,6 +114,12 @@ jobs:
       - name: Test export workflow
         run: |
           "$NACHET_EXPORT_PYTHON" -m unittest mlops.workflows.tests.test_export_workflow -v
+
+      - name: Test utility commands
+        run: |
+          "$NACHET_UTILITY_PYTHON" -m unittest mlops.workflows.tests.test_utility_workflow -v
+          PYTHONPATH=mlops/export "$NACHET_UTILITY_PYTHON" -m unittest discover \
+            -s mlops/export/tests -p 'test_model_release.py' -v
 
       - name: Test dataset release workflows and fixtures
         run: |

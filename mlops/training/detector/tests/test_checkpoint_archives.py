@@ -22,12 +22,17 @@ from transformers import Trainer, TrainerCallback, TrainingArguments
 
 TRAINING = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(TRAINING))
+from checkpoint_callbacks import RecoverCheckpointArchives  # noqa: E402
 from checkpoints import (  # noqa: E402
-    PARENT_RUN_TAG, REQUIRED_CHECKPOINT_FILES, RecoverCheckpointArchives, archived_checkpoints,
-    resolve_checkpoint, restore,
+    PARENT_RUN_TAG,
+    REQUIRED_CHECKPOINT_FILES,
+    archived_checkpoints,
+    resolve_checkpoint,
+    restore,
 )
+from mlflow_run import DESCRIPTION_TAG, get_or_create_mlflow_run  # noqa: E402
 from training_runtime import (  # noqa: E402
-    DESCRIPTION_TAG, execute_training, get_or_create_mlflow_run,
+    execute_training,
     resolve_mlflow_resume_checkpoint, start_training_run,
 )
 
@@ -342,7 +347,10 @@ class CheckpointArchiveTest(unittest.TestCase):
                     model=TinyModel(), args=self.arguments(self.output),
                     train_dataset=dataset, callbacks=[RecoverCheckpointArchives()],
                 )
-                with patch("checkpoints.mlflow.pyfunc.log_model", side_effect=OSError("still offline")):
+                with patch(
+                    "checkpoint_callbacks.mlflow.pyfunc.log_model",
+                    side_effect=OSError("still offline"),
+                ):
                     with self.assertRaisesRegex(OSError, "still offline"):
                         retry.train(resume_from_checkpoint=str(self.output / "checkpoint-3"))
             self.assertTrue((self.output / "checkpoint-3").is_dir())

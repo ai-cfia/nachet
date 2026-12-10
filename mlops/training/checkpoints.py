@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import logging
-import os
 import re
 import shutil
 from contextlib import nullcontext
@@ -14,10 +12,6 @@ from pathlib import Path
 
 import mlflow
 from filelock import FileLock
-from transformers import TrainerCallback
-from transformers.utils import ENV_VARS_TRUE_VALUES
-
-logger = logging.getLogger(__name__)
 
 CHECKPOINT_PATTERN = re.compile(r"^checkpoint-([1-9][0-9]*)$")
 MAX_CHECKPOINT_SELECTIONS = 3
@@ -211,51 +205,6 @@ def resolve_checkpoint(
         finally:
             shutil.rmtree(staging)
     return checkpoint
-
-
-class RecoverCheckpointArchives(TrainerCallback):
-    """Archive workflow checkpoints and recover interrupted uploads on retry."""
-
-    def on_train_begin(self, args, state, control, **kwargs):
-        """Upload complete local checkpoints missing from MLflow on startup."""
-        if (
-            not state.is_world_process_zero
-            or "mlflow" not in args.report_to
-            or not (
-                os.getenv(TRAINING_WORKFLOW_ENV)
-                or os.getenv("HF_MLFLOW_LOG_ARTIFACTS", "").upper() in ENV_VARS_TRUE_VALUES
-            )
-        ):
-            return
-        output = Path(args.output_dir)
-        checkpoints = list_complete_checkpoints(output) if output.is_dir() else []
-        if not checkpoints:
-            return
-        archives = archived_checkpoints(output.parent)
-        for checkpoint in checkpoints:
-            if checkpoint.name not in archives:
-                logger.info("Recovering checkpoint archive: %s", checkpoint.name)
-                self._archive(checkpoint)
-
-    def on_save(self, args, state, control, **kwargs):
-        """Archive the newly saved checkpoint for an MLflow-tracked workflow."""
-        if (
-            state.is_world_process_zero
-            and "mlflow" in args.report_to
-            and os.getenv(TRAINING_WORKFLOW_ENV)
-        ):
-            self._archive(Path(args.output_dir) / f"checkpoint-{state.global_step}")
-
-    @staticmethod
-    def _archive(checkpoint: Path) -> None:
-        """Log the checkpoint directory as an MLflow model with its workflow tag."""
-        workflow = os.getenv(TRAINING_WORKFLOW_ENV)
-        mlflow.pyfunc.log_model(
-            name=checkpoint.name,
-            artifacts={"model_path": str(checkpoint)},
-            python_model=mlflow.pyfunc.PythonModel(),
-            tags={TRAINING_WORKFLOW_TAG: workflow} if workflow else None,
-        )
 
 
 def parse_checkpoint_options(value: str) -> list[str]:

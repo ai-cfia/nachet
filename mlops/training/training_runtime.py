@@ -14,7 +14,6 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import mkdtemp
 from typing import TYPE_CHECKING
-from urllib.parse import quote
 
 import mlflow
 import torch
@@ -28,21 +27,19 @@ from checkpoints import (
     resolve_checkpoint,
     resume_archive_tag,
 )
+from mlflow_run import (
+    DESCRIPTION_TAG,
+    RUN_NAME_TAG,
+    build_mlflow_run_url,
+    find_named_run,
+    get_or_create_mlflow_run,
+    required_environment_value,
+    validate_run,
+)
 
 if TYPE_CHECKING:
     from mlflow import MlflowClient
     from mlflow.entities import Run
-
-DESCRIPTION_TAG = "mlflow.note.content"
-RUN_NAME_TAG = "mlflow.runName"
-
-
-def required_environment_value(name: str) -> str:
-    """Return a required, non-empty environment value."""
-    value = os.environ.get(name)
-    if value is None or not value.strip():
-        raise RuntimeError(f"required environment variable is not set: {name}")
-    return value
 
 
 def resolve_mlflow_resume_checkpoint(
@@ -146,109 +143,6 @@ def validate_runtime() -> None:
         raise RuntimeError("CUDA is not available in the training pod")
 
 
-def get_or_create_mlflow_run(
-    run_name: str,
-    existing_run_id: str | None,
-    *,
-    experiment_name: str | None = None,
-    experiment_id: str | None = None,
-    experiment_description: str | None = None,
-    parent_name: str | None = None,
-    run_description: str | None = None,
-    child_run_id: str | None = None,
-) -> tuple[MlflowClient, str]:
-    """Resolve a parent run and apply any supplied tracking descriptions."""
-    client = mlflow.MlflowClient()
-    if child_run_id:
-        child = client.get_run(child_run_id)
-        child_parent_id = child.data.tags.get(PARENT_RUN_TAG)
-        if not child_parent_id:
-            raise ValueError(f"MLflow run {child_run_id} is not a child run")
-        if existing_run_id and existing_run_id != child_parent_id:
-            raise ValueError("The MLflow child does not belong to the selected parent run")
-        existing_run_id = child_parent_id
-
-    run = client.get_run(existing_run_id) if existing_run_id is not None else None
-    if run is not None:
-        _validate_run(run, parent_name, None)
-        if experiment_id and experiment_id != run.info.experiment_id:
-            raise ValueError("The MLflow run does not belong to the selected experiment")
-        experiment_id = run.info.experiment_id
-        # Old workflow templates pass only the parent ID. They can use it directly.
-        if not any((experiment_name, experiment_description, run_description)):
-            return client, run.info.run_id
-
-    if experiment_id:
-        experiment = client.get_experiment(experiment_id)
-        if experiment_name and experiment_name != experiment.name:
-            raise ValueError("MLflow experiment name and ID refer to different experiments")
-        if experiment.lifecycle_stage != "active":
-            raise ValueError("The selected MLflow experiment is deleted")
-    else:
-        experiment = mlflow.set_experiment(
-            experiment_name or required_environment_value("MLFLOW_EXPERIMENT_NAME")
-        )
-    if run is None and parent_name:
-        run = _find_named_run(client, experiment.experiment_id, parent_name)
-    if run is None:
-        run = client.create_run(
-            experiment.experiment_id,
-            tags={
-                RUN_NAME_TAG: parent_name or run_name,
-                TRAINING_WORKFLOW_TAG: run_name,
-            },
-        )
-    if experiment_description:
-        client.set_experiment_tag(
-            experiment.experiment_id, DESCRIPTION_TAG, experiment_description
-        )
-    if run_description:
-        client.set_tag(run.info.run_id, DESCRIPTION_TAG, run_description)
-    return client, run.info.run_id
-
-
-def _validate_run(run: Run, name: str | None, parent_id: str | None) -> None:
-    """Verify that an active run matches the expected name and parent."""
-    if run.info.lifecycle_stage != "active":
-        raise ValueError(f"MLflow run {run.info.run_id} is deleted")
-    if run.data.tags.get(PARENT_RUN_TAG) != parent_id:
-        raise ValueError("The selected MLflow run does not match the parent/child hierarchy")
-    if name and run.info.run_name != name:
-        raise ValueError("MLflow run name and ID refer to different runs")
-
-
-def _find_named_run(
-    client: MlflowClient,
-    experiment_id: str,
-    name: str,
-    parent_id: str | None = None,
-) -> Run | None:
-    """Find a run by name and parent in an experiment, rejecting duplicates."""
-    filters = []
-    if parent_id:
-        filters.append(f"tags.`{PARENT_RUN_TAG}` = '{parent_id}'")
-    # MLflow filters support either quote delimiter, but do not unescape names.
-    # Match locally on each page when the name cannot be quoted literally.
-    for delimiter in ("'", '"'):
-        if delimiter not in name and "\\" not in name:
-            filters.append(f"attributes.run_name = {delimiter}{name}{delimiter}")
-            break
-    match = None
-    token = None
-    while True:
-        page = client.search_runs(
-            [experiment_id], filter_string=" AND ".join(filters), page_token=token
-        )
-        for run in page:
-            if run.info.run_name == name and run.data.tags.get(PARENT_RUN_TAG) == parent_id:
-                if match is not None:
-                    raise ValueError(f"Multiple MLflow runs are named {name!r}. Specify a run ID.")
-                match = run
-        token = page.token
-        if not token:
-            return match
-
-
 @contextlib.contextmanager
 def start_training_run() -> Iterator[None]:
     """Open the workflow's child run, or a nested run for standalone training."""
@@ -271,19 +165,6 @@ def log_training_params(params: Mapping[str, object]) -> None:
     new_params = {key: value for key, value in params.items() if key not in existing}
     if new_params:
         mlflow.log_params(new_params)
-
-
-def build_mlflow_run_url(
-    public_url: str,
-    experiment_id: str,
-    run_id: str,
-) -> str:
-    """Build the public MLflow URL for a run, escaping both IDs."""
-    base_url = public_url.rstrip("/")
-    return (
-        f"{base_url}/#/experiments/{quote(experiment_id, safe='')}"
-        f"/runs/{quote(run_id, safe='')}"
-    )
 
 
 def _write_run_file(run_root: Path, filename: str, value: str) -> None:
@@ -443,7 +324,7 @@ def _find_legacy_checkpoint(
             if source.info.status in ("FAILED", "KILLED") or (
                 source.info.status == "RUNNING" and parent.info.status in ("FAILED", "KILLED")
             ):
-                _validate_run(source, None, parent_id)
+                validate_run(source, None, parent_id)
                 child = source
     return archive, child, from_source
 
@@ -506,11 +387,11 @@ def execute_training(
         child_id = requested_child_id or adopted_child_id
         if child_id:
             child = client.get_run(child_id)
-            _validate_run(child, child_name, run_id)
+            validate_run(child, child_name, run_id)
             if child.info.experiment_id != run.info.experiment_id:
                 raise ValueError("The MLflow child and parent belong to different experiments")
         else:
-            child = _find_named_run(
+            child = find_named_run(
                 client, run.info.experiment_id, child_name or args.run_id, run_id
             )
         _record_training_data(

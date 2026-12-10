@@ -49,23 +49,33 @@ Leave the release parameters empty to use the existing PVC dataset inputs.
 
 ## Pin workflow images
 
-`trainer-image` and `export-image` take full container image references, like
+`trainer-image`, `export-image`, and `utility-image` take full container image references, like
 the preparation workflow's image parameters. To use the exact same build for
 every step and retry, supply a digest at submission time. For example:
 
 ```text
 trainer-image=ghcr.io/ai-cfia/nachet-classifier-trainer@sha256:<digest>
 export-image=ghcr.io/ai-cfia/nachet-export@sha256:<digest>
+utility-image=ghcr.io/ai-cfia/nachet-utility@sha256:<digest>
 ```
 
-Use the detector trainer repository for detector runs. Training passes both
-references to model release and export when it calls those workflows. For a
-standalone run, enter the same references on the release or export submission
-form. Use a trainer image that supports the tracking inputs in the submitted
-workflow template. With no override, the workflow uses `:main` for the selected
-model kind and for export. Digest pins use `IfNotPresent` to reuse the exact
-cached image when available. Tagged references use `Always` to check the
-registry at startup.
+Use the detector trainer repository for detector runs. Training forwards
+all three references to model release, and release forwards the export and
+utility references to model export. Standalone export submissions use
+`utility-image` to pin checkpoint staging. With no override, each image
+uses `:main`. Digest pins use `IfNotPresent` to reuse the exact cached
+image when available. Tagged references use `Always` to check the registry
+at startup.
+
+The utility image runs dataset verification, MLflow run initialization,
+checkpoint listing, selection and staging, and approved model publication.
+Training and evaluation use the trainer images. ONNX export and browser
+preparation use the CPU export image. Before deploying the updated Argo
+templates, verify that `ghcr.io/ai-cfia/nachet-utility:main` is published and
+that the cluster can pull it.
+
+Use trainer and utility image builds that support the tracking inputs in the
+submitted workflow template.
 
 ## MLflow tracking and resume
 
@@ -120,7 +130,7 @@ file. Each checkpoint restore has one lock owner, downloads
 into staging and publishes the complete folder with an atomic rename. A retry
 clears staging left by a killed owner before downloading again.
 
-To stage one checkpoint from MLflow with the trainer runtime:
+To stage one checkpoint from MLflow with the utility runtime:
 
 ```bash
 python -m checkpoints --mlflow-run-id <parent-run-id> --run-id <training-workflow> \
