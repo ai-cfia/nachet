@@ -23,10 +23,13 @@ from transformers import Trainer, TrainerCallback, TrainingArguments
 TRAINING = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(TRAINING))
 from checkpoints import (  # noqa: E402
-    REQUIRED_CHECKPOINT_FILES, RecoverCheckpointArchives, archived_checkpoints,
+    PARENT_RUN_TAG, REQUIRED_CHECKPOINT_FILES, RecoverCheckpointArchives, archived_checkpoints,
     resolve_checkpoint, restore,
 )
-from training_runtime import resolve_mlflow_resume_checkpoint  # noqa: E402
+from training_runtime import (  # noqa: E402
+    DESCRIPTION_TAG, execute_training, get_or_create_mlflow_run,
+    resolve_mlflow_resume_checkpoint, start_training_run,
+)
 
 
 class TinyModel(torch.nn.Module):
@@ -79,6 +82,106 @@ class CheckpointArchiveTest(unittest.TestCase):
             return native_upload(repository, local_dir, artifact_path)
 
         return patch.object(LocalArtifactRepository, "log_artifacts", upload)
+
+    def test_training_resumes_in_the_same_child_across_workflows(self) -> None:
+        client, parent_id = get_or_create_mlflow_run(
+            "training", None,
+            experiment_name="Seed training", experiment_description="Original experiment",
+            parent_name="Model comparison", run_description="Original parent",
+        )
+        experiment_id = client.get_run(parent_id).info.experiment_id
+        _, selected_parent = get_or_create_mlflow_run(
+            "continuation", parent_id,
+            experiment_id=experiment_id, experiment_description="Updated experiment",
+            run_description="Updated parent",
+        )
+        self.assertEqual(selected_parent, parent_id)
+        self.assertEqual(client.get_experiment(experiment_id).tags[DESCRIPTION_TAG], "Updated experiment")
+        self.assertEqual(client.get_run(parent_id).data.tags[DESCRIPTION_TAG], "Updated parent")
+
+        args = Namespace(
+            run_id=self.run.name, runs_root=self.run.parent, dataset_root=self.root,
+            mlflow_run_id=parent_id, resume_mlflow_run_id=None,
+            mlflow_child_run_id=None, mlflow_child_run_name="Trial",
+            mlflow_child_run_description="Original child",
+            resume_training_run=None, resume_checkpoint="latest", dry_run=False,
+        )
+        dataset = [{"input_ids": torch.tensor([1.0, 2.0]), "labels": torch.tensor([0.5])}]
+        checkpoint_used: Path | None = None
+
+        def command(output: Path, checkpoint: Path | None) -> list[str]:
+            nonlocal checkpoint_used
+            checkpoint_used = checkpoint
+            return [str(output)]
+
+        def launch(
+            command: list[str], _cwd: Path, environment: dict[str, str], _log_path: Path
+        ) -> int:
+            with patch.dict(os.environ, environment, clear=True), start_training_run():
+                training_args = self.arguments(Path(command[0]))
+                training_args.logging_strategy = "steps"
+                training_args.logging_steps = 1
+                trainer = Trainer(
+                    model=TinyModel(), args=training_args, train_dataset=dataset,
+                    callbacks=[RecoverCheckpointArchives()],
+                )
+                trainer.train(resume_from_checkpoint=checkpoint_used)
+            return 0
+
+        with (
+            patch.dict(os.environ, {"MLFLOW_PUBLIC_URL": "https://mlflow.test"}),
+            patch("training_runtime.validate_runtime"),
+            patch("training_runtime.run_and_tee", side_effect=launch),
+        ):
+            with self.assertRaisesRegex(OSError, "artifact store unavailable"), self.fail_third_upload():
+                execute_training(args, command)
+            child_id = (self.run / "mlflow-child-run-id").read_text().strip()
+            failed = client.get_run(child_id)
+            self.assertEqual(failed.info.status, "FAILED")
+            self.assertEqual(failed.data.tags[DESCRIPTION_TAG], "Original child")
+            first_archives = archived_checkpoints(self.run)
+            self.assertEqual(set(first_archives), {"checkpoint-1", "checkpoint-2"})
+
+            args.run_id = "continuation"
+            args.mlflow_child_run_description = "Updated child"
+            self.assertEqual(execute_training(args, command), 0)
+
+        continued = self.run.parent / args.run_id
+        assert checkpoint_used is not None
+        self.assertEqual(checkpoint_used.name, "checkpoint-2")
+        self.assertEqual((continued / "mlflow-child-run-id").read_text().strip(), child_id)
+        children = [
+            run for run in client.search_runs([experiment_id])
+            if run.data.tags.get(PARENT_RUN_TAG) == parent_id
+        ]
+        self.assertEqual([run.info.run_id for run in children], [child_id])
+        self.assertEqual(children[0].info.status, "FINISHED")
+        self.assertEqual(children[0].data.tags[DESCRIPTION_TAG], "Updated child")
+        self.assertEqual(children[0].data.params["output_dir"], str(self.output))
+        self.assertEqual(
+            {metric.step for metric in client.get_metric_history(child_id, "loss")},
+            {1, 2, 3, 4},
+        )
+        self.assertEqual(archived_checkpoints(self.run), first_archives)
+        continued_archives = archived_checkpoints(continued)
+        self.assertEqual(set(continued_archives), {"checkpoint-3", "checkpoint-4"})
+
+        args.run_id = "review-final-epoch"
+        args.mlflow_run_id = None
+        args.mlflow_child_run_id = child_id
+        args.mlflow_child_run_description = ""
+        with (
+            patch.dict(os.environ, {"MLFLOW_PUBLIC_URL": "https://mlflow.test"}),
+            patch("training_runtime.validate_runtime"),
+            patch("training_runtime.run_and_tee", return_value=0),
+        ):
+            self.assertEqual(execute_training(args, command), 0)
+        self.assertEqual(checkpoint_used.name, "checkpoint-4")
+        self.assertEqual(
+            archived_checkpoints(self.run.parent / args.run_id),
+            {"checkpoint-4": continued_archives["checkpoint-4"]},
+        )
+        self.assertEqual(client.get_run(child_id).data.tags[DESCRIPTION_TAG], "Updated child")
 
     def test_native_archives_preserve_pruned_checkpoint_and_full_resume_state(self):
         snapshots = {}

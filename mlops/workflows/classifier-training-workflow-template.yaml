@@ -106,11 +106,38 @@ spec:
           Random seed: 2438 for both profiles.
           Enter a non-negative integer to override.
         value: profile-default
+      - name: mlflow-experiment-name
+        description: Experiment to use or create. Defaults to the trainer's experiment.
+        value: ""
+      - name: mlflow-experiment-id
+        description: ID of an existing experiment. A supplied name must match it.
+        value: ""
+      - name: mlflow-experiment-description
+        description: Replaces the experiment description when provided.
+        value: ""
+      - name: mlflow-run-name
+        description: Parent run to use or create. Defaults to the workflow name.
+        value: ""
+      - name: mlflow-run-id
+        description: ID of an existing parent run. A supplied name must match it.
+        value: ""
+      - name: mlflow-run-description
+        description: Replaces the parent run description when provided.
+        value: ""
+      - name: mlflow-child-run-name
+        description: Child run to use or create under the parent. Defaults to the workflow name.
+        value: ""
+      - name: mlflow-child-run-id
+        description: ID of an existing child to continue. Also identifies its parent.
+        value: ""
+      - name: mlflow-child-run-description
+        description: Replaces the child run description when provided.
+        value: ""
       - name: resume-mlflow-run-id
-        description: MLflow run ID to resume, or none for a new run.
+        description: Parent run ID for checkpoint continuation using the previous workflow inputs.
         value: none
       - name: resume-training-run
-        description: Workflow that produced the checkpoint. Defaults to the MLflow parent run name.
+        description: Restricts checkpoint lookup to the workflow that saved it.
         value: ""
       - name: resume-checkpoint
         description: Checkpoint from the earlier run, or latest.
@@ -214,6 +241,9 @@ spec:
           - name: mlflow-run-url
             valueFrom:
               parameter: "{{steps.initialize-run.outputs.parameters.mlflow-run-url}}"
+          - name: mlflow-child-run-id
+            valueFrom:
+              parameter: "{{steps.train.outputs.parameters.mlflow-child-run-id}}"
           - name: checkpoint-options
             valueFrom:
               parameter: >-
@@ -269,11 +299,16 @@ spec:
             globalName: mlflow-run-url
             valueFrom:
               path: "/runs/{{workflow.name}}/mlflow-run-url"
+          - name: mlflow-child-run-id
+            globalName: mlflow-child-run-id
+            valueFrom:
+              path: "/runs/{{workflow.name}}/mlflow-child-run-id"
       retryStrategy:
         limit: "2"
         retryPolicy: OnFailure
       synchronization:
         mutexes:
+          - name: "nachet-training-run-{{inputs.parameters.mlflow-run-id}}"
           - name: nachet-training-{{inputs.parameters.gpu-node}}
       nodeSelector:
         kubernetes.io/hostname: "{{inputs.parameters.gpu-node}}"
@@ -326,6 +361,9 @@ spec:
           - "{{workflow.parameters.resume-checkpoint}}"
           - --mlflow-run-id
           - "{{inputs.parameters.mlflow-run-id}}"
+          - "--mlflow-child-run-name={{workflow.parameters.mlflow-child-run-name}}"
+          - "--mlflow-child-run-id={{workflow.parameters.mlflow-child-run-id}}"
+          - "--mlflow-child-run-description={{workflow.parameters.mlflow-child-run-description}}"
         envFrom:
           - secretRef:
               name: nachet-training-s3
@@ -602,6 +640,9 @@ spec:
           - name: tmp
             mountPath: /tmp
     - name: initialize-run
+      synchronization:
+        mutexes:
+          - name: nachet-training-initialize-run
       outputs:
         parameters:
           - name: mlflow-run-id
@@ -616,8 +657,15 @@ spec:
           {{=workflow.parameters['trainer-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
         command: [python, -m, mlflow_run]
         args:
-          - --run-name
+          - --workflow-name
           - "{{workflow.name}}"
+          - "--experiment-name={{workflow.parameters.mlflow-experiment-name}}"
+          - "--experiment-id={{workflow.parameters.mlflow-experiment-id}}"
+          - "--experiment-description={{workflow.parameters.mlflow-experiment-description}}"
+          - "--run-name={{workflow.parameters.mlflow-run-name}}"
+          - "--run-id={{workflow.parameters.mlflow-run-id}}"
+          - "--run-description={{workflow.parameters.mlflow-run-description}}"
+          - "--child-run-id={{workflow.parameters.mlflow-child-run-id}}"
           - --resume-mlflow-run-id
           - "{{workflow.parameters.resume-mlflow-run-id}}"
           - --output-id

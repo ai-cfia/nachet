@@ -98,6 +98,7 @@ import mlflow
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from checkpoints import RecoverCheckpointArchives  # noqa: E402
 from training_release import load_training_release, stream_media  # noqa: E402
+from training_runtime import log_training_params, start_training_run  # noqa: E402
 
 """ Fine-tuning a 🤗 Transformers model for image classification"""
 
@@ -575,12 +576,11 @@ def train_classifier(transform_factory):
         )
 
     mlflow.autolog()
-    # MLflow parameters cannot change within a run; give each attempt a child run.
-    with mlflow.start_run(), mlflow.start_run(nested=True):
+    with start_training_run():
         if released_data is not None:
-            mlflow.log_params(released_data.registration.training_reference())
+            log_training_params(released_data.registration.training_reference())
         # Trainer records model settings; record the image-folder inputs alongside them.
-        mlflow.log_params(
+        log_training_params(
             {
                 "train_dir": data_args.train_dir,
                 "validation_dir": data_args.validation_dir,
