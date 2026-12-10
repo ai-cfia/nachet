@@ -64,6 +64,7 @@ def list_complete_checkpoints(trainer_output: Path) -> list[Path]:
 
 
 def resolve_trainer_output(runs_root: Path, run_id: str) -> Path:
+    """Return the existing trainer output directory for a workflow run."""
     trainer_output = runs_root / run_id / "trainer-output"
     if not trainer_output.is_dir():
         raise FileNotFoundError(f"training output does not exist: {trainer_output}")
@@ -71,6 +72,7 @@ def resolve_trainer_output(runs_root: Path, run_id: str) -> Path:
 
 
 def list_checkpoints(trainer_output: Path) -> list[str]:
+    """Return local and archived checkpoint names in ascending step order."""
     names = {path.name for path in list_complete_checkpoints(trainer_output)}
     names.update(archived_checkpoints(trainer_output.parent))
     if not names:
@@ -215,6 +217,7 @@ class RecoverCheckpointArchives(TrainerCallback):
     """Archive workflow checkpoints and recover interrupted uploads on retry."""
 
     def on_train_begin(self, args, state, control, **kwargs):
+        """Upload complete local checkpoints missing from MLflow on startup."""
         if (
             not state.is_world_process_zero
             or "mlflow" not in args.report_to
@@ -235,6 +238,7 @@ class RecoverCheckpointArchives(TrainerCallback):
                 self._archive(checkpoint)
 
     def on_save(self, args, state, control, **kwargs):
+        """Archive the newly saved checkpoint for an MLflow-tracked workflow."""
         if (
             state.is_world_process_zero
             and "mlflow" in args.report_to
@@ -244,6 +248,7 @@ class RecoverCheckpointArchives(TrainerCallback):
 
     @staticmethod
     def _archive(checkpoint: Path) -> None:
+        """Log the checkpoint directory as an MLflow model with its workflow tag."""
         workflow = os.getenv(TRAINING_WORKFLOW_ENV)
         mlflow.pyfunc.log_model(
             name=checkpoint.name,
@@ -254,6 +259,7 @@ class RecoverCheckpointArchives(TrainerCallback):
 
 
 def parse_checkpoint_options(value: str) -> list[str]:
+    """Parse a JSON enum of distinct, valid checkpoint names."""
     try:
         options = json.loads(value)
     except json.JSONDecodeError as error:
@@ -271,6 +277,7 @@ def parse_checkpoint_options(value: str) -> list[str]:
 
 
 def write_options(args: argparse.Namespace) -> int:
+    """Write the required and optional checkpoint dropdown options as JSON."""
     if args.mlflow_run_id is None:
         trainer_output = resolve_trainer_output(args.runs_root, args.run_id)
         checkpoints = list_checkpoints(trainer_output)
@@ -294,6 +301,7 @@ def write_options(args: argparse.Namespace) -> int:
 
 
 def validate_selection(args: argparse.Namespace) -> int:
+    """Verify, restore if needed, and record the selected checkpoints."""
     available = parse_checkpoint_options(args.checkpoint_options)
     choices = [name.strip() for name in args.selected_checkpoint]
     # Argo 4.1.1 may return the options JSON for untouched optional fields.
@@ -336,6 +344,7 @@ def validate_selection(args: argparse.Namespace) -> int:
 
 
 def restore(args: argparse.Namespace) -> int:
+    """Restore the requested checkpoint to the trainer output directory."""
     trainer_output = resolve_trainer_output(args.runs_root, args.run_id)
     resolve_checkpoint(trainer_output, args.checkpoint)
     return 0
@@ -352,6 +361,7 @@ def stage(args: argparse.Namespace) -> int:
 
 
 def parse_args() -> argparse.Namespace:
+    """Parse checkpoint commands and validate their required arguments."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs-root", type=Path, default=Path("/runs"))
     parser.add_argument("--run-id", required=True, help="checkpoint-producing training workflow")
@@ -384,6 +394,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
+    """Dispatch the checkpoint command and return its exit code."""
     args = parse_args()
     return args.handler(args)
 

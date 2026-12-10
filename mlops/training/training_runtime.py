@@ -16,6 +16,9 @@ from tempfile import mkdtemp
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
+import mlflow
+import torch
+
 from checkpoints import (
     CHECKPOINT_PATTERN,
     PARENT_RUN_TAG,
@@ -67,6 +70,7 @@ def _find_resume_archive(
     *,
     child_run_id: str | None = None,
 ) -> tuple[str, str] | None:
+    """Look up the requested or highest-step archive for the selected run."""
     archives = (
         archived_checkpoints_for_run(mlflow_run_id, training_run)
         if child_run_id is None
@@ -95,6 +99,7 @@ def run_and_tee(
     environment: dict[str, str],
     log_path: Path,
 ) -> int:
+    """Stream combined trainer output to stdout and a log, then return its exit code."""
     has_previous_output = log_path.exists() and log_path.stat().st_size > 0
     with log_path.open("a", encoding="utf-8") as log_handle:
         if has_previous_output:
@@ -113,6 +118,7 @@ def run_and_tee(
         previous_handlers: dict[signal.Signals, signal.Handlers] = {}
 
         def forward_signal(signum: int, _frame: object) -> None:
+            """Relay a signal to the trainer while it is still running."""
             if process.poll() is None:
                 process.send_signal(signum)
 
@@ -135,8 +141,7 @@ def run_and_tee(
 
 
 def validate_runtime() -> None:
-    import torch
-
+    """Require CUDA to be available in the training pod."""
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA is not available in the training pod")
 
@@ -153,8 +158,6 @@ def get_or_create_mlflow_run(
     child_run_id: str | None = None,
 ) -> tuple[MlflowClient, str]:
     """Resolve a parent run and apply any supplied tracking descriptions."""
-    import mlflow
-
     client = mlflow.MlflowClient()
     if child_run_id:
         child = client.get_run(child_run_id)
@@ -205,6 +208,7 @@ def get_or_create_mlflow_run(
 
 
 def _validate_run(run: Run, name: str | None, parent_id: str | None) -> None:
+    """Verify that an active run matches the expected name and parent."""
     if run.info.lifecycle_stage != "active":
         raise ValueError(f"MLflow run {run.info.run_id} is deleted")
     if run.data.tags.get(PARENT_RUN_TAG) != parent_id:
@@ -219,6 +223,7 @@ def _find_named_run(
     name: str,
     parent_id: str | None = None,
 ) -> Run | None:
+    """Find a run by name and parent in an experiment, rejecting duplicates."""
     filters = []
     if parent_id:
         filters.append(f"tags.`{PARENT_RUN_TAG}` = '{parent_id}'")
@@ -247,8 +252,6 @@ def _find_named_run(
 @contextlib.contextmanager
 def start_training_run() -> Iterator[None]:
     """Open the workflow's child run, or a nested run for standalone training."""
-    import mlflow
-
     if os.getenv(TRAINING_WORKFLOW_ENV):
         with mlflow.start_run():
             yield
@@ -259,8 +262,6 @@ def start_training_run() -> Iterator[None]:
 
 def log_training_params(params: Mapping[str, object]) -> None:
     """Record training parameters once on a workflow-managed child."""
-    import mlflow
-
     active = mlflow.active_run()
     existing = (
         mlflow.get_run(active.info.run_id).data.params
@@ -277,6 +278,7 @@ def build_mlflow_run_url(
     experiment_id: str,
     run_id: str,
 ) -> str:
+    """Build the public MLflow URL for a run, escaping both IDs."""
     base_url = public_url.rstrip("/")
     return (
         f"{base_url}/#/experiments/{quote(experiment_id, safe='')}"
@@ -285,6 +287,7 @@ def build_mlflow_run_url(
 
 
 def _write_run_file(run_root: Path, filename: str, value: str) -> None:
+    """Write a newline-terminated run metadata value to a file."""
     (run_root / filename).write_text(f"{value}\n", encoding="utf-8")
 
 
@@ -294,6 +297,7 @@ def _write_mlflow_run_url(
     experiment_id: str,
     run_id: str,
 ) -> None:
+    """Record the public MLflow run URL in the workflow output directory."""
     run_url = build_mlflow_run_url(public_url, experiment_id, run_id)
     _write_run_file(run_root, "mlflow-run-url", run_url)
 
@@ -303,6 +307,7 @@ def _log_input_artifacts(
     run_id: str,
     input_artifacts: tuple[Path, ...],
 ) -> None:
+    """Upload the training inputs to the run's inputs artifact directory."""
     for artifact in input_artifacts:
         client.log_artifact(run_id, str(artifact), artifact_path="inputs")
 
@@ -317,6 +322,7 @@ def _launch_trainer(
     workflow_name: str,
     source_archive: tuple[str, str] | None,
 ) -> int:
+    """Run the trainer on the child run and record the outcome on both runs."""
     environment = os.environ.copy()
     child_id = child.info.run_id
     environment["MLFLOW_RUN_ID"] = child_id
@@ -371,11 +377,12 @@ def _record_training_data(
         ):
             raise ValueError("Training data release differs from the MLflow run")
         if release_reference is not None:
-            from mlflow.entities import Param
-
             client.log_batch(
                 run_id,
-                params=[Param(key, value) for key, value in release_reference.items()],
+                params=[
+                    mlflow.entities.Param(key, value)
+                    for key, value in release_reference.items()
+                ],
             )
     if not continuing and input_mode is None:
         client.log_param(run_id, "dataset_input_mode", requested_mode)
