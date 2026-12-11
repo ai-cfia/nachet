@@ -113,6 +113,12 @@ class CheckpointArchiveTest(unittest.TestCase):
         )
         dataset = [{"input_ids": torch.tensor([1.0, 2.0]), "labels": torch.tensor([0.5])}]
         checkpoint_used: Path | None = None
+        log_metrics = mlflow.log_metrics
+
+        def log_metrics_synchronously(*args, **kwargs):
+            """Finish metric writes before checkpoint archiving reads the file store."""
+            kwargs["synchronous"] = True
+            return log_metrics(*args, **kwargs)
 
         def command(output: Path, checkpoint: Path | None) -> list[str]:
             nonlocal checkpoint_used
@@ -135,6 +141,7 @@ class CheckpointArchiveTest(unittest.TestCase):
 
         with (
             patch.dict(os.environ, {"MLFLOW_PUBLIC_URL": "https://mlflow.test"}),
+            patch.object(mlflow, "log_metrics", side_effect=log_metrics_synchronously),
             patch("training_runtime.validate_runtime"),
             patch("training_runtime.run_and_tee", side_effect=launch),
         ):

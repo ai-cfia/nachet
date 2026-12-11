@@ -54,4 +54,3 @@ partial files; retry with a new output directory.
 
 Mini's RT-DETR entries currently request `onnx/model_patched.onnx`; this
 script packages detector ONNX at `onnx/model.onnx`.
-

@@ -30,7 +30,7 @@ ENV PATH="/opt/nachet-detector/.venv/bin:$PATH" \
     ORT_DISABLE_TELEMETRY=1
 
 WORKDIR /opt/nachet-detector
-COPY training/detector/src ./nachet_utility
+COPY training/detector/src ./src
 COPY training/*.py /opt/
 
 # Keep NVIDIA's PyTorch and require the GPU-enabled ONNX Runtime build.
