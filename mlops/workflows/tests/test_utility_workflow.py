@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 from mlflow import MlflowClient
-from mlops.training.checkpoints import PARENT_RUN_TAG, TRAINING_WORKFLOW_TAG
+from nachet_utility.checkpoints import PARENT_RUN_TAG, TRAINING_WORKFLOW_TAG
 
 WORKFLOWS = Path(__file__).resolve().parents[1]
 
@@ -43,7 +43,7 @@ class UtilityWorkflowTest(unittest.TestCase):
                 **os.environ,
                 **{item["name"]: item["value"] for item in container["env"]},
                 "MLFLOW_TRACKING_URI": tracking_uri,
-                "PYTHONPATH": str(WORKFLOWS.parent / "training"),
+                "PYTHONPATH": "",
             }
 
             def initialize_run(parameters):

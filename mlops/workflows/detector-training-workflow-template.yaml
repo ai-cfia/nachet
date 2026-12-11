@@ -263,7 +263,7 @@ spec:
         image: "{{workflow.parameters.utility-image}}"
         imagePullPolicy: >-
           {{=workflow.parameters['utility-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
-        command: [python, -m, training_release]
+        command: [python, -m, nachet_utility.training_release]
         args:
           - --kind
           - detector
@@ -429,7 +429,7 @@ spec:
           image: "{{workflow.parameters.utility-image}}"
           imagePullPolicy: >-
             {{=workflow.parameters['utility-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
-          command: [python, -m, checkpoints]
+          command: [python, -m, nachet_utility.checkpoints]
           args:
             - --run-id
             - "{{workflow.name}}"
@@ -543,7 +543,7 @@ spec:
         command:
           - python
           - -m
-          - checkpoints
+          - nachet_utility.checkpoints
         args:
           - --run-id
           - "{{workflow.name}}"
@@ -613,7 +613,7 @@ spec:
         command:
           - python
           - -m
-          - checkpoints
+          - nachet_utility.checkpoints
         args:
           - --run-id
           - "{{workflow.name}}"
@@ -656,7 +656,7 @@ spec:
         image: "{{workflow.parameters.utility-image}}"
         imagePullPolicy: >-
           {{=workflow.parameters['utility-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
-        command: [python, -m, mlflow_run]
+        command: [python, -m, nachet_utility.mlflow_run]
         args:
           - --workflow-name
           - "{{workflow.name}}"

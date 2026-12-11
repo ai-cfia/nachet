@@ -5,6 +5,5 @@
 !export_model.py
 !detector_parity.py
 !browser_cam.py
-!ModelRelease.py
 !tests/
 !tests/test_*.py

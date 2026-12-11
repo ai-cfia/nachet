@@ -15,9 +15,8 @@ COPY datasets/pyproject.toml /opt/mlops/datasets/
 COPY datasets/dataset_release /opt/mlops/datasets/dataset_release
 COPY datasets/utility /opt/mlops/datasets/utility
 COPY utility/pyproject.toml utility/uv.lock ./
-RUN uv sync --locked --no-dev --no-cache
-
-COPY training/checkpoints.py training/mlflow_run.py training/training_release.py export/ModelRelease.py ./
+COPY utility/nachet_utility ./nachet_utility
+RUN uv sync --locked --no-editable --extra publication --no-dev --no-cache
 
 ENV PATH="/opt/mlops/utility/.venv/bin:$PATH" \
     HOME=/tmp \
@@ -28,9 +27,9 @@ USER 10001:10001
 
 # Check the commands and native dataset imports as the workflow user.
 RUN --network=none python -c "from importlib.util import find_spec; import cv2; import dataset_release.reader; assert not any(find_spec(name) for name in ('torch', 'transformers', 'onnxruntime', 'nvidia'))" \
-    && python -m training_release --help \
-    && python -m mlflow_run --help \
-    && python -m checkpoints --help \
-    && python ModelRelease.py --help
+    && python -I -m nachet_utility.training_release --help \
+    && python -I -m nachet_utility.mlflow_run --help \
+    && python -I -m nachet_utility.checkpoints --help \
+    && python -I -m nachet_utility.model_release --help
 
 ENTRYPOINT ["python"]

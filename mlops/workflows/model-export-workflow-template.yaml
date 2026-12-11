@@ -92,7 +92,7 @@ spec:
           image: "{{inputs.parameters.utility-image}}"
           imagePullPolicy: >-
             {{=inputs.parameters['utility-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
-          command: [python, -m, checkpoints]
+          command: [python, -m, nachet_utility.checkpoints]
           args:
             - --run-id
             - "{{inputs.parameters.training-run}}"
@@ -166,7 +166,7 @@ spec:
           image: "{{inputs.parameters.utility-image}}"
           imagePullPolicy: >-
             {{=inputs.parameters['utility-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
-          command: [python, -m, checkpoints]
+          command: [python, -m, nachet_utility.checkpoints]
           args:
             - --run-id
             - "{{inputs.parameters.training-run}}"

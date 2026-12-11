@@ -11,6 +11,7 @@ from blob.s3.utils.prefix_download import download_prefix
 from blob.validation import validate_container_name
 from dataset_release.providers.s3 import create_s3_client
 from dataset_release.storage import s3_configuration
+from nachet_utility.checkpoints import checkpoint_is_complete
 
 
 def _s3_location(source: str) -> tuple[str, str]:
@@ -55,8 +56,6 @@ def training_model_directory(
 ) -> Iterator[Path]:
     """Use a self-contained checkpoint or fall back to the S3 base model."""
     if checkpoint is not None and dry_run:
-        from checkpoints import checkpoint_is_complete
-
         # A dry run can plan an archived checkpoint without restoring it.
         if not checkpoint_is_complete(checkpoint):
             yield checkpoint

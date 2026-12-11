@@ -15,6 +15,8 @@ COPY blob /opt/mlops/blob
 COPY datasets/pyproject.toml /opt/mlops/datasets/
 COPY datasets/dataset_release /opt/mlops/datasets/dataset_release
 COPY datasets/utility /opt/mlops/datasets/utility
+COPY utility/pyproject.toml /opt/mlops/utility/
+COPY utility/nachet_utility /opt/mlops/utility/nachet_utility
 COPY training/detector/pyproject.toml training/detector/uv.lock ./
 ENV UV_PROJECT_ENVIRONMENT=/opt/nachet-detector/.venv
 
@@ -28,7 +30,7 @@ ENV PATH="/opt/nachet-detector/.venv/bin:$PATH" \
     ORT_DISABLE_TELEMETRY=1
 
 WORKDIR /opt/nachet-detector
-COPY training/detector/src ./src
+COPY training/detector/src ./nachet_utility
 COPY training/*.py /opt/
 
 # Keep NVIDIA's PyTorch and require the GPU-enabled ONNX Runtime build.

@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 import mlflow
 import torch
 
-from checkpoints import (
+from nachet_utility.checkpoints import (
     CHECKPOINT_PATTERN,
     PARENT_RUN_TAG,
     TRAINING_WORKFLOW_ENV,
@@ -27,7 +27,7 @@ from checkpoints import (
     resolve_checkpoint,
     resume_archive_tag,
 )
-from mlflow_run import (
+from nachet_utility.mlflow_run import (
     DESCRIPTION_TAG,
     RUN_NAME_TAG,
     build_mlflow_run_url,

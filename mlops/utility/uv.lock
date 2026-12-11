@@ -636,23 +636,32 @@ dev = [
 [[package]]
 name = "nachet-utility"
 version = "0.1.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "boto3" },
     { name = "filelock" },
-    { name = "huggingface-hub" },
     { name = "mlflow-skinny" },
     { name = "nachet-dataset-release" },
+    { name = "pydantic" },
+    { name = "sqlalchemy", extra = ["asyncio"] },
+]
+
+[package.optional-dependencies]
+publication = [
+    { name = "huggingface-hub" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "boto3", specifier = "==1.40.55" },
-    { name = "filelock", specifier = "==3.32.6" },
-    { name = "huggingface-hub", specifier = "==0.36.2" },
+    { name = "filelock", specifier = ">=3.32.5,<4" },
+    { name = "huggingface-hub", marker = "extra == 'publication'", specifier = ">=0.36.2,<2" },
     { name = "mlflow-skinny", specifier = "==3.7.0" },
     { name = "nachet-dataset-release", directory = "../datasets" },
+    { name = "pydantic", specifier = "==2.13.0" },
+    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.43,<3" },
 ]
+provides-extras = ["publication"]
 
 [[package]]
 name = "numpy"

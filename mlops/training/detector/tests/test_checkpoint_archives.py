@@ -23,14 +23,14 @@ from transformers import Trainer, TrainerCallback, TrainingArguments
 TRAINING = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(TRAINING))
 from checkpoint_callbacks import RecoverCheckpointArchives  # noqa: E402
-from checkpoints import (  # noqa: E402
+from nachet_utility.checkpoints import (  # noqa: E402
     PARENT_RUN_TAG,
     REQUIRED_CHECKPOINT_FILES,
     archived_checkpoints,
     resolve_checkpoint,
     restore,
 )
-from mlflow_run import DESCRIPTION_TAG, get_or_create_mlflow_run  # noqa: E402
+from nachet_utility.mlflow_run import DESCRIPTION_TAG, get_or_create_mlflow_run  # noqa: E402
 from training_runtime import (  # noqa: E402
     execute_training,
     resolve_mlflow_resume_checkpoint, start_training_run,
@@ -220,7 +220,7 @@ class CheckpointArchiveTest(unittest.TestCase):
         self.assertEqual(set(archived_checkpoints(self.run)), {"checkpoint-1", "checkpoint-2"})
         options = self.root / "options.json"
         command = [
-            sys.executable, str(TRAINING / "checkpoints.py"),
+            sys.executable, "-m", "nachet_utility.checkpoints",
             "--runs-root", str(self.run.parent), "--run-id", self.run.name,
         ]
         result = subprocess.run(
@@ -312,12 +312,12 @@ class CheckpointArchiveTest(unittest.TestCase):
             return dst_path
 
         with patch("mlflow.artifacts.download_artifacts", side_effect=download):
-            with patch("checkpoints.archived_checkpoints", return_value={}):
+            with patch("nachet_utility.checkpoints.archived_checkpoints", return_value={}):
                 for name in ("checkpoint-1", ".."):
                     with self.assertRaisesRegex(ValueError, "incomplete|invalid"):
                         restore(Namespace(**vars(arguments), checkpoint=name))
                 self.assertEqual((partial / "trainer_state.json").read_text(), "partial")
-        with patch("checkpoints.archived_checkpoints", return_value={"checkpoint-1": "m-test"}):
+        with patch("nachet_utility.checkpoints.archived_checkpoints", return_value={"checkpoint-1": "m-test"}):
             with patch("mlflow.artifacts.download_artifacts", return_value=str(self.run)):
                 with self.assertRaisesRegex(ValueError, "archive is incomplete"):
                     restore(Namespace(**vars(arguments), checkpoint="checkpoint-1"))

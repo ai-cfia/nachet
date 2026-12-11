@@ -138,7 +138,7 @@ spec:
         image: "{{inputs.parameters.utility-image}}"
         imagePullPolicy: >-
           {{=inputs.parameters['utility-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
-        command: [python, -m, checkpoints]
+        command: [python, -m, nachet_utility.checkpoints]
         args:
           - --run-id
           - "{{inputs.parameters.training-run}}"
@@ -354,7 +354,7 @@ spec:
           image: "{{inputs.parameters.utility-image}}"
           imagePullPolicy: >-
             {{=inputs.parameters['utility-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
-          command: [python, -m, checkpoints]
+          command: [python, -m, nachet_utility.checkpoints]
           args:
             - --run-id
             - "{{inputs.parameters.training-run}}"
@@ -506,7 +506,7 @@ spec:
           image: "{{inputs.parameters.utility-image}}"
           imagePullPolicy: >-
             {{=inputs.parameters['utility-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
-          command: [python, -m, checkpoints]
+          command: [python, -m, nachet_utility.checkpoints]
           args:
             - --run-id
             - "{{inputs.parameters.training-run}}"
@@ -537,7 +537,7 @@ spec:
         command: [sh, -ec]
         args:
           - |
-            set -- python ModelRelease.py --checkpoint "$1" --exports "$2" \
+            set -- python -m nachet_utility.model_release --checkpoint "$1" --exports "$2" \
               --model-card "$3" --repo-id "$4" --output /tmp/release
             if [ "$RELEASE_BROWSER" = true ]; then
               cp "$RELEASE_REPORTS/browser-fp16/reports/validation_metrics.json" /tmp/browser-metrics.json

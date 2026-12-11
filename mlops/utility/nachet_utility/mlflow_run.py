@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 import mlflow
 
-from checkpoints import PARENT_RUN_TAG, TRAINING_WORKFLOW_TAG
+from nachet_utility.checkpoints import PARENT_RUN_TAG, TRAINING_WORKFLOW_TAG
 
 if TYPE_CHECKING:
     from mlflow import MlflowClient

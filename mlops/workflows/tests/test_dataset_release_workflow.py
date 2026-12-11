@@ -52,7 +52,8 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                         container["image"], "{{workflow.parameters.trainer-image}}"
                     )
                 self.assertEqual(
-                    preflight["command"], ["python", "-m", "training_release"]
+                    preflight["command"],
+                    ["python", "-m", "nachet_utility.training_release"],
                 )
                 self.assertEqual(preflight["args"][:2], ["--kind", kind])
                 self.assertEqual(

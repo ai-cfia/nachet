@@ -130,7 +130,8 @@ def archived_checkpoints_for_run(
             if training_run is not None and (
                 workflow != training_run
                 if workflow is not None
-                else sources.get(model.source_run_id) != (training_run, "trainer-output")
+                else sources.get(model.source_run_id)
+                != (training_run, "trainer-output")
             ):
                 continue
             if (
@@ -175,7 +176,9 @@ def resolve_checkpoint(
     # clears its staging directory; lock files stay in place to avoid inode races.
     if download:
         trainer_output.mkdir(exist_ok=True)
-    lock = FileLock(str(trainer_output / f".{name}.lock")) if download else nullcontext()
+    lock = (
+        FileLock(str(trainer_output / f".{name}.lock")) if download else nullcontext()
+    )
     with lock:
         if download:
             shutil.rmtree(staging, ignore_errors=True)
@@ -186,15 +189,20 @@ def resolve_checkpoint(
         if name not in archives:
             if checkpoint.exists():
                 raise ValueError(f"checkpoint is incomplete: {name}")
-            raise FileNotFoundError(f"checkpoint is unavailable locally or in MLflow: {name}")
+            raise FileNotFoundError(
+                f"checkpoint is unavailable locally or in MLflow: {name}"
+            )
         if not download:
             return checkpoint
 
         staging.mkdir()
         try:
-            model = Path(mlflow.artifacts.download_artifacts(
-                artifact_uri=f"models:/{archives[name]}", dst_path=str(staging),
-            ))
+            model = Path(
+                mlflow.artifacts.download_artifacts(
+                    artifact_uri=f"models:/{archives[name]}",
+                    dst_path=str(staging),
+                )
+            )
             restored = model / "artifacts" / name
             if not checkpoint_is_complete(restored):
                 raise ValueError(f"MLflow archive is incomplete: {name}")
@@ -274,7 +282,9 @@ def validate_selection(args: argparse.Namespace) -> int:
         trainer_output = resolve_trainer_output(args.runs_root, args.run_id)
         archives = (
             archived_checkpoints(trainer_output.parent)
-            if any(not checkpoint_is_complete(trainer_output / name) for name in selected)
+            if any(
+                not checkpoint_is_complete(trainer_output / name) for name in selected
+            )
             else {}
         )
         for name in selected:
@@ -313,7 +323,9 @@ def parse_args() -> argparse.Namespace:
     """Parse checkpoint commands and validate their required arguments."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs-root", type=Path, default=Path("/runs"))
-    parser.add_argument("--run-id", required=True, help="checkpoint-producing training workflow")
+    parser.add_argument(
+        "--run-id", required=True, help="checkpoint-producing training workflow"
+    )
     parser.add_argument("--mlflow-run-id")
     subparsers = parser.add_subparsers(dest="command", required=True)
 

@@ -133,7 +133,7 @@ clears staging left by a killed owner before downloading again.
 To stage one checkpoint from MLflow with the utility runtime:
 
 ```bash
-python -m checkpoints --mlflow-run-id <parent-run-id> --run-id <training-workflow> \
+python -m nachet_utility.checkpoints --mlflow-run-id <parent-run-id> --run-id <training-workflow> \
   stage --checkpoint checkpoint-<step> --destination /tmp/checkpoint-<step>
 ```
 

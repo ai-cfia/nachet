@@ -1,22 +1,23 @@
-"""Verify a pinned dataset release and stream its media into training batches."""
+"""Verify a pinned dataset release for a training workflow."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import os
-from argparse import ArgumentParser
+from argparse import ArgumentParser, Namespace
 from dataclasses import asdict, dataclass
-from io import BytesIO
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
-if TYPE_CHECKING:
-    from argparse import Namespace
+from pydantic import TypeAdapter
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
-    from dataset_release.contract import Split
-    from dataset_release.reader import ReleasedDataset
-    from datasets import DatasetDict
-
+from dataset_release.contract import SHA256, ReleaseName, Split
+from dataset_release.reader import ReleasedDataset
+from dataset_release.registry import registry_engine
+from dataset_release.release import DatasetController
+from dataset_release.settings import Settings
+from dataset_release.storage import BlobStorageAdapter
 
 TrainingKind = Literal["detector", "classifier"]
 TRAINING_SPLITS = ("train", "validation")
@@ -31,6 +32,7 @@ class ReleaseInput:
 
     @classmethod
     def from_args(cls, args: Namespace) -> ReleaseInput | None:
+        """Parse the optional release pin supplied to the training workflow."""
         identity = (
             args.dataset_name,
             args.dataset_version,
@@ -47,9 +49,7 @@ class ReleaseInput:
         )
 
     def __post_init__(self) -> None:
-        from dataset_release.contract import SHA256, ReleaseName
-        from pydantic import TypeAdapter
-
+        """Validate the release identity and storage container."""
         for value in (self.name, self.version):
             TypeAdapter(ReleaseName).validate_python(value)
         TypeAdapter(SHA256).validate_python(self.manifest_sha256)
@@ -59,10 +59,12 @@ class ReleaseInput:
             )
 
     def trainer_args(self) -> list[str]:
+        """Serialize the release pin for the trainer subprocess."""
         return ["--dataset_release", json.dumps(asdict(self))]
 
 
 def add_release_arguments(parser: ArgumentParser) -> None:
+    """Register the release pin and storage arguments on a CLI parser."""
     parser.add_argument(
         "--dataset-name", default="", help="reviewed dataset release name"
     )
@@ -79,14 +81,8 @@ def add_release_arguments(parser: ArgumentParser) -> None:
     )
 
 
-async def _open_release(release: ReleaseInput, verify_media: bool) -> ReleasedDataset:
-    from dataset_release.reader import ReleasedDataset
-    from dataset_release.registry import registry_engine
-    from dataset_release.release import DatasetController
-    from dataset_release.settings import Settings
-    from dataset_release.storage import BlobStorageAdapter
-    from sqlalchemy.ext.asyncio import async_sessionmaker
-
+async def open_release(release: ReleaseInput, verify_media: bool) -> ReleasedDataset:
+    """Open a pinned release and transfer storage ownership to the reader."""
     if os.environ.get("DATASET_BLOB_PROVIDER", "s3").strip().lower() != "s3":
         raise ValueError("Training releases require the S3 storage provider")
     settings = Settings.from_environment()
@@ -111,7 +107,8 @@ async def _open_release(release: ReleaseInput, verify_media: bool) -> ReleasedDa
         await engine.dispose()
 
 
-def _split_rows(reader: ReleasedDataset, kind: TrainingKind, split: Split):
+def split_rows(reader: ReleasedDataset, kind: TrainingKind, split: Split):
+    """Select the index for a trainer and dataset split."""
     index = reader.detector_index if kind == "detector" else reader.classifier_index
     return index(split)
 
@@ -120,10 +117,10 @@ def check_training_release(
     release: ReleaseInput, kind: TrainingKind, *, verify_media: bool
 ) -> dict[str, str]:
     """Check train/validation availability and return the verified MLflow identity."""
-    reader = asyncio.run(_open_release(release, verify_media))
+    reader = asyncio.run(open_release(release, verify_media))
     try:
         for split in TRAINING_SPLITS:
-            rows = _split_rows(reader, kind, split)
+            rows = split_rows(reader, kind, split)
             if next(rows, None) is None:
                 raise ValueError(f"Release has no {kind} samples in the {split} split")
         if kind == "detector" and not any(
@@ -135,44 +132,6 @@ def check_training_release(
         return reader.registration.training_reference()
     finally:
         reader.controller.storage.close()
-
-
-def load_training_release(
-    value: str, kind: TrainingKind
-) -> tuple[DatasetDict, ReleasedDataset]:
-    """Build in-memory split indexes; fetch PNGs only when a batch needs them."""
-    from datasets import ClassLabel, Dataset, DatasetDict
-
-    release = ReleaseInput(**json.loads(value))
-    reader = asyncio.run(_open_release(release, verify_media=False))
-    dataset = DatasetDict()
-    for split in TRAINING_SPLITS:
-        rows = list(_split_rows(reader, kind, split))
-        dataset[split] = Dataset.from_list(rows)
-        if kind == "classifier":
-            dataset[split] = dataset[split].cast_column(
-                "label", ClassLabel(names=list(reader.categories.values()))
-            )
-    return dataset, reader
-
-
-def stream_media(reader: ReleasedDataset, transform):
-    """Decode one batch of verified PNGs before applying the existing transform."""
-    from PIL import Image
-
-    async def decode(keys):
-        images = []
-        for key in keys:
-            data = await reader.read_media(key)
-            with Image.open(BytesIO(data)) as image:
-                images.append(image.copy())
-        return images
-
-    def transform_batch(batch):
-        batch["image"] = asyncio.run(decode(batch["image"]))
-        return transform(batch)
-
-    return transform_batch
 
 
 def main() -> None:

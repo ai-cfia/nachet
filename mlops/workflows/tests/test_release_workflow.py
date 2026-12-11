@@ -16,9 +16,9 @@ import mlflow
 import torch
 import yaml
 from mlflow import MlflowClient
-from mlops.export import ModelRelease
 from mlops.export.tests.test_export_model import save_tiny_detector, save_tiny_swin
-from mlops.training.checkpoints import REQUIRED_CHECKPOINT_FILES, TRAINING_WORKFLOW_TAG
+from nachet_utility import model_release
+from nachet_utility.checkpoints import REQUIRED_CHECKPOINT_FILES, TRAINING_WORKFLOW_TAG
 from PIL import Image
 from transformers import RTDetrImageProcessor, ViTImageProcessor
 
@@ -92,7 +92,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         env.update(extra_env or {})
         cwd = render(container["workingDir"]) if "workingDir" in container else cwd
         process = subprocess.run(
-            command, cwd=cwd, env=env, capture_output=True, timeout=240
+            command, cwd=cwd, env=env, capture_output=True, timeout=240, check=False
         )
         self.assertEqual(
             process.returncode, 0, process.stdout.decode() + process.stderr.decode()
@@ -232,19 +232,17 @@ class ReleaseWorkflowTest(unittest.TestCase):
         utility_python = Path(os.environ.get("NACHET_UTILITY_PYTHON", sys.executable))
         utility_env = {
             "PATH": str(utility_python.parent) + os.pathsep + os.environ["PATH"],
-            "PYTHONPATH": str(MLOPS / "training"),
+            "PYTHONPATH": "",
             "MLFLOW_TRACKING_URI": trainer_env["MLFLOW_TRACKING_URI"],
         }
         self.run_container(
             self.templates["check-selection"],
             parameters,
-            MLOPS / "training",
+            self.root,
             utility_env,
         )
         stage = self.export_templates["export"]["initContainers"][0]
-        self.run_container(
-            {"container": stage}, parameters, MLOPS / "training", utility_env
-        )
+        self.run_container({"container": stage}, parameters, self.root, utility_env)
         staged = self.root / "checkpoint/checkpoint-1/model.safetensors"
         self.assertEqual(
             staged.read_bytes(), (checkpoint / "model.safetensors").read_bytes()
@@ -327,20 +325,24 @@ class ReleaseWorkflowTest(unittest.TestCase):
                 self.run_container(
                     self.templates["publish"],
                     values,
-                    MLOPS / "export",
+                    self.root,
+                    utility_env,
                     capture_command=True,
                 )
                 .decode()
                 .rstrip("\0")
                 .split("\0")
             )
+            self.assertEqual(
+                command[:3], ["python", "-m", "nachet_utility.model_release"]
+            )
             with (
                 patch.dict(os.environ, {"HF_TOKEN": "offline-test-token"}),
-                patch.object(ModelRelease, "HfApi") as api,
-                patch.object(sys, "argv", command[1:]),
+                patch.object(model_release, "HfApi") as api,
+                patch.object(sys, "argv", command[2:]),
             ):
                 api.return_value.upload_folder.return_value.pr_url = "mock-hub-pr"
-                ModelRelease.main()
+                model_release.main()
             api.return_value.upload_folder.assert_called_once()
             self.assertTrue(
                 api.return_value.upload_folder.call_args.kwargs["create_pr"]

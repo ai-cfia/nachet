@@ -6,13 +6,7 @@ on:
     types: [opened, reopened, synchronize]
     paths:
       - "mlops/utility/**"
-      - "mlops/training/checkpoints.py"
-      - "mlops/training/mlflow_run.py"
-      - "mlops/training/training_release.py"
-      - "mlops/export/ModelRelease.py"
-      - "mlops/datasets/dataset_release/**"
-      - "mlops/datasets/utility/**"
-      - "mlops/datasets/pyproject.toml"
+      - "mlops/datasets/**"
       - "mlops/blob/**"
       - "mlops/.dockerignore"
       - ".github/workflows/mlops-utility-build.yml"
@@ -21,13 +15,7 @@ on:
     branches: [main]
     paths:
       - "mlops/utility/**"
-      - "mlops/training/checkpoints.py"
-      - "mlops/training/mlflow_run.py"
-      - "mlops/training/training_release.py"
-      - "mlops/export/ModelRelease.py"
-      - "mlops/datasets/dataset_release/**"
-      - "mlops/datasets/utility/**"
-      - "mlops/datasets/pyproject.toml"
+      - "mlops/datasets/**"
       - "mlops/blob/**"
       - "mlops/.dockerignore"
       - ".github/workflows/mlops-utility-build.yml"

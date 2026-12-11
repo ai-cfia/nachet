@@ -8,7 +8,7 @@ import mlflow
 from transformers import TrainerCallback
 from transformers.utils import ENV_VARS_TRUE_VALUES
 
-from checkpoints import (
+from nachet_utility.checkpoints import (
     TRAINING_WORKFLOW_ENV,
     TRAINING_WORKFLOW_TAG,
     archived_checkpoints,

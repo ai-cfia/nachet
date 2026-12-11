@@ -97,7 +97,7 @@ jobs:
       - name: Install test environments
         run: |
           uv sync --locked --project mlops/export --no-dev
-          uv sync --locked --project mlops/utility --no-dev
+          uv sync --locked --project mlops/utility --no-editable --no-dev --extra publication
           uv sync --locked --project mlops/datasets
           for trainer in classifier detector; do
             uv sync --locked --project "mlops/training/$trainer" --no-dev --group test
@@ -118,8 +118,8 @@ jobs:
       - name: Test utility commands
         run: |
           "$NACHET_UTILITY_PYTHON" -m unittest mlops.workflows.tests.test_utility_workflow -v
-          PYTHONPATH=mlops/export "$NACHET_UTILITY_PYTHON" -m unittest discover \
-            -s mlops/export/tests -p 'test_model_release.py' -v
+          "$NACHET_UTILITY_PYTHON" -I -m unittest discover \
+            -s mlops/utility/tests -v
 
       - name: Test dataset release workflows and fixtures
         run: |
