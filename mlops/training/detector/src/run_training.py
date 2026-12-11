@@ -19,7 +19,7 @@ from training_options import (  # noqa: E402
     profile_int,
     training_parser,
 )
-from training_release import (  # noqa: E402
+from nachet_utility.training_release import (  # noqa: E402
     ReleaseInput,
     add_release_arguments,
     check_training_release,

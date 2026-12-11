@@ -1029,17 +1029,17 @@ dev = [
 
 [[package]]
 name = "nachet-detector-trainer"
-version = "0.3.16"
+version = "0.3.17"
 source = { virtual = "." }
 dependencies = [
     { name = "accelerate" },
     { name = "albumentationsx" },
     { name = "boto3" },
     { name = "datasets" },
-    { name = "filelock" },
     { name = "matplotlib" },
     { name = "mlflow-skinny" },
     { name = "nachet-dataset-release" },
+    { name = "nachet-utility" },
     { name = "numpy" },
     { name = "onnxruntime", marker = "sys_platform != 'linux'" },
     { name = "onnxruntime-gpu", marker = "sys_platform == 'linux'" },
@@ -1065,10 +1065,10 @@ requires-dist = [
     { name = "albumentationsx", specifier = "==2.0.13" },
     { name = "boto3", specifier = "==1.40.55" },
     { name = "datasets", specifier = "==4.4.1" },
-    { name = "filelock", specifier = "==3.32.5" },
     { name = "matplotlib", specifier = "==3.10.7" },
     { name = "mlflow-skinny", specifier = "==3.7.0" },
     { name = "nachet-dataset-release", directory = "../../datasets" },
+    { name = "nachet-utility", directory = "../../utility" },
     { name = "numpy", specifier = "==2.5.3" },
     { name = "onnxruntime", marker = "sys_platform != 'linux'", specifier = "==1.30.0" },
     { name = "onnxruntime-gpu", marker = "sys_platform == 'linux'", specifier = "==1.30.0" },
@@ -1085,6 +1085,31 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 test = [{ name = "onnx", specifier = "==1.22.0" }]
+
+[[package]]
+name = "nachet-utility"
+version = "0.1.0"
+source = { directory = "../../utility" }
+dependencies = [
+    { name = "boto3" },
+    { name = "filelock" },
+    { name = "mlflow-skinny" },
+    { name = "nachet-dataset-release" },
+    { name = "pydantic" },
+    { name = "sqlalchemy", extra = ["asyncio"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "boto3", specifier = "==1.40.55" },
+    { name = "filelock", specifier = ">=3.32.5,<4" },
+    { name = "huggingface-hub", marker = "extra == 'publication'", specifier = ">=0.36.2,<2" },
+    { name = "mlflow-skinny", specifier = "==3.7.0" },
+    { name = "nachet-dataset-release", directory = "../../datasets" },
+    { name = "pydantic", specifier = "==2.13.0" },
+    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.43,<3" },
+]
+provides-extras = ["publication"]
 
 [[package]]
 name = "numpy"

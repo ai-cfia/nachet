@@ -32,9 +32,28 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 self.assertNotIn("download-base-model", templates)
                 preflight = templates["verify-dataset-release"]["container"]
                 train = templates["train"]["container"]
-                self.assertEqual(preflight["image"], train["image"])
+                utility_image = "{{workflow.parameters.utility-image}}"
+                for name in (
+                    "verify-dataset-release",
+                    "initialize-run",
+                    "list-checkpoints",
+                    "check-checkpoint-selections",
+                ):
+                    self.assertEqual(
+                        templates[name]["container"]["image"], utility_image
+                    )
+                    self.assertNotIn("nodeSelector", templates[name])
+                evaluation = templates["evaluate-checkpoint"]
                 self.assertEqual(
-                    preflight["command"], ["python", "-m", "training_release"]
+                    evaluation["initContainers"][0]["image"], utility_image
+                )
+                for container in (train, evaluation["container"]):
+                    self.assertEqual(
+                        container["image"], "{{workflow.parameters.trainer-image}}"
+                    )
+                self.assertEqual(
+                    preflight["command"],
+                    ["python", "-m", "nachet_utility.training_release"],
                 )
                 self.assertEqual(preflight["args"][:2], ["--kind", kind])
                 self.assertEqual(
@@ -47,6 +66,19 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                     parameter["name"]: parameter.get("value")
                     for parameter in spec["arguments"]["parameters"]
                 }
+                self.assertEqual(
+                    defaults["utility-image"], "ghcr.io/ai-cfia/nachet-utility:main"
+                )
+                release = next(
+                    step
+                    for group in steps
+                    for step in group
+                    if step["name"] == "release-model"
+                )
+                self.assertIn(
+                    {"name": "utility-image", "value": utility_image},
+                    release["arguments"]["parameters"],
+                )
                 self.assertEqual(defaults["model-source"], "")
                 self.assertNotIn("model-path", defaults)
                 self.assertNotIn("model-source", steps[0][0]["when"])

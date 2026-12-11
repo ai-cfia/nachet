@@ -15,6 +15,8 @@ COPY blob /opt/mlops/blob
 COPY datasets/pyproject.toml /opt/mlops/datasets/
 COPY datasets/dataset_release /opt/mlops/datasets/dataset_release
 COPY datasets/utility /opt/mlops/datasets/utility
+COPY utility/pyproject.toml /opt/mlops/utility/
+COPY utility/nachet_utility /opt/mlops/utility/nachet_utility
 COPY training/classifier/pyproject.toml training/classifier/uv.lock ./
 ENV UV_PROJECT_ENVIRONMENT=/opt/nachet-classifier/.venv
 

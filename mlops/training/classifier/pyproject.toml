@@ -1,16 +1,16 @@
 [project]
 name = "nachet-classifier-trainer"
-version = "0.3.17"
+version = "0.3.18"
 description = "Nachet classifier training runtime"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "accelerate==1.12.0",
     "boto3==1.40.55",
     "datasets==4.4.1",
-    "filelock==3.32.6",
     "matplotlib==3.10.7",
     "mlflow-skinny==3.7.0",
     "nachet-dataset-release==0.1.3",
+    "nachet-utility==0.1.0",
     "numpy==2.5.3",
     "onnxruntime-gpu==1.30.0; sys_platform == 'linux'",
     "onnxruntime==1.30.0; sys_platform != 'linux'",
@@ -28,5 +28,6 @@ test = ["onnx==1.22.0"]
 exclude-dependencies = ["torch", "torchvision"]
 
 [tool.uv.sources]
+nachet-utility = { path = "../../utility" }
 nachet-dataset-release = { path = "../../datasets" }
 nachet-blob = { path = "../../blob" }

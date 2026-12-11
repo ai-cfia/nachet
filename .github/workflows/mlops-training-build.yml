@@ -9,9 +9,8 @@ on:
       - synchronize
     paths:
       - "mlops/training/**"
-      - "mlops/datasets/dataset_release/**"
-      - "mlops/datasets/utility/**"
-      - "mlops/datasets/pyproject.toml"
+      - "mlops/utility/**"
+      - "mlops/datasets/**"
       - "mlops/blob/**"
       - "mlops/.dockerignore"
       - ".github/workflows/mlops-training-build.yml"
@@ -20,9 +19,8 @@ on:
     branches: [main]
     paths:
       - "mlops/training/**"
-      - "mlops/datasets/dataset_release/**"
-      - "mlops/datasets/utility/**"
-      - "mlops/datasets/pyproject.toml"
+      - "mlops/utility/**"
+      - "mlops/datasets/**"
       - "mlops/blob/**"
       - "mlops/.dockerignore"
       - ".github/workflows/mlops-training-build.yml"

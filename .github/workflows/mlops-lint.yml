@@ -18,6 +18,7 @@ on:
     paths:
       - "mlops/training/**"
       - "mlops/export/**"
+      - "mlops/utility/**"
       - "mlops/datasets/**"
       - "mlops/workflows/**"
       - "mlops/blob/**"
@@ -29,6 +30,7 @@ on:
     paths:
       - "mlops/training/**"
       - "mlops/export/**"
+      - "mlops/utility/**"
       - "mlops/datasets/**"
       - "mlops/workflows/**"
       - "mlops/blob/**"
@@ -62,9 +64,9 @@ jobs:
       - name: Check Python
         run: |
           uv run --no-sync ruff check dataset_release migrations tests \
-            ../workflows
+            ../workflows ../utility/nachet_utility ../utility/tests
           uv run --no-sync ruff format --check dataset_release migrations tests \
-            ../workflows
+            ../workflows ../utility/nachet_utility ../utility/tests
       - name: Test standalone release tools
         run: uv run --no-sync pytest
       - name: Verify dataset and blob wheels together

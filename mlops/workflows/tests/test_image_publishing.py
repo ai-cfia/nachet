@@ -15,6 +15,7 @@ CALLERS = (
     "backend",
     "mlops-training",
     "mlops-export",
+    "mlops-utility",
     "mlops-datasets",
     "mlops-preparation",
 )
@@ -57,6 +58,7 @@ class ImagePublishingTest(unittest.TestCase):
                 "mlops/training/${{ matrix.trainer }}/Dockerfile",
             ),
             ("mlops-export", "mlops/export", None),
+            ("mlops-utility", "mlops", "mlops/utility/Dockerfile"),
             ("mlops-datasets", "mlops", "mlops/datasets/Dockerfile"),
             ("mlops-preparation", "mlops", "mlops/preparation/Dockerfile"),
         ):

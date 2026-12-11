@@ -96,8 +96,8 @@ import mlflow
 
 # Shared modules live under training/ in a checkout and /opt/ in the image.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from checkpoints import RecoverCheckpointArchives  # noqa: E402
-from training_release import load_training_release, stream_media  # noqa: E402
+from checkpoint_callbacks import RecoverCheckpointArchives  # noqa: E402
+from release_batches import load_training_release, stream_media  # noqa: E402
 from training_runtime import log_training_params, start_training_run  # noqa: E402
 
 """ Fine-tuning a 🤗 Transformers model for image classification"""

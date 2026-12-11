@@ -22,12 +22,17 @@ from transformers import Trainer, TrainerCallback, TrainingArguments
 
 TRAINING = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(TRAINING))
-from checkpoints import (  # noqa: E402
-    PARENT_RUN_TAG, REQUIRED_CHECKPOINT_FILES, RecoverCheckpointArchives, archived_checkpoints,
-    resolve_checkpoint, restore,
+from checkpoint_callbacks import RecoverCheckpointArchives  # noqa: E402
+from nachet_utility.checkpoints import (  # noqa: E402
+    PARENT_RUN_TAG,
+    REQUIRED_CHECKPOINT_FILES,
+    archived_checkpoints,
+    resolve_checkpoint,
+    restore,
 )
+from nachet_utility.mlflow_run import DESCRIPTION_TAG, get_or_create_mlflow_run  # noqa: E402
 from training_runtime import (  # noqa: E402
-    DESCRIPTION_TAG, execute_training, get_or_create_mlflow_run,
+    execute_training,
     resolve_mlflow_resume_checkpoint, start_training_run,
 )
 
@@ -108,6 +113,12 @@ class CheckpointArchiveTest(unittest.TestCase):
         )
         dataset = [{"input_ids": torch.tensor([1.0, 2.0]), "labels": torch.tensor([0.5])}]
         checkpoint_used: Path | None = None
+        log_metrics = mlflow.log_metrics
+
+        def log_metrics_synchronously(*args, **kwargs):
+            """Finish metric writes before checkpoint archiving reads the file store."""
+            kwargs["synchronous"] = True
+            return log_metrics(*args, **kwargs)
 
         def command(output: Path, checkpoint: Path | None) -> list[str]:
             nonlocal checkpoint_used
@@ -130,6 +141,7 @@ class CheckpointArchiveTest(unittest.TestCase):
 
         with (
             patch.dict(os.environ, {"MLFLOW_PUBLIC_URL": "https://mlflow.test"}),
+            patch.object(mlflow, "log_metrics", side_effect=log_metrics_synchronously),
             patch("training_runtime.validate_runtime"),
             patch("training_runtime.run_and_tee", side_effect=launch),
         ):
@@ -215,7 +227,7 @@ class CheckpointArchiveTest(unittest.TestCase):
         self.assertEqual(set(archived_checkpoints(self.run)), {"checkpoint-1", "checkpoint-2"})
         options = self.root / "options.json"
         command = [
-            sys.executable, str(TRAINING / "checkpoints.py"),
+            sys.executable, "-m", "nachet_utility.checkpoints",
             "--runs-root", str(self.run.parent), "--run-id", self.run.name,
         ]
         result = subprocess.run(
@@ -307,12 +319,12 @@ class CheckpointArchiveTest(unittest.TestCase):
             return dst_path
 
         with patch("mlflow.artifacts.download_artifacts", side_effect=download):
-            with patch("checkpoints.archived_checkpoints", return_value={}):
+            with patch("nachet_utility.checkpoints.archived_checkpoints", return_value={}):
                 for name in ("checkpoint-1", ".."):
                     with self.assertRaisesRegex(ValueError, "incomplete|invalid"):
                         restore(Namespace(**vars(arguments), checkpoint=name))
                 self.assertEqual((partial / "trainer_state.json").read_text(), "partial")
-        with patch("checkpoints.archived_checkpoints", return_value={"checkpoint-1": "m-test"}):
+        with patch("nachet_utility.checkpoints.archived_checkpoints", return_value={"checkpoint-1": "m-test"}):
             with patch("mlflow.artifacts.download_artifacts", return_value=str(self.run)):
                 with self.assertRaisesRegex(ValueError, "archive is incomplete"):
                     restore(Namespace(**vars(arguments), checkpoint="checkpoint-1"))
@@ -342,7 +354,10 @@ class CheckpointArchiveTest(unittest.TestCase):
                     model=TinyModel(), args=self.arguments(self.output),
                     train_dataset=dataset, callbacks=[RecoverCheckpointArchives()],
                 )
-                with patch("checkpoints.mlflow.pyfunc.log_model", side_effect=OSError("still offline")):
+                with patch(
+                    "checkpoint_callbacks.mlflow.pyfunc.log_model",
+                    side_effect=OSError("still offline"),
+                ):
                     with self.assertRaisesRegex(OSError, "still offline"):
                         retry.train(resume_from_checkpoint=str(self.output / "checkpoint-3"))
             self.assertTrue((self.output / "checkpoint-3").is_dir())
