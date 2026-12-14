@@ -6,6 +6,8 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
+from blob.exceptions import BlobStorageError
+from blob.validation import validate_container_name
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -23,7 +25,7 @@ from .contract import (
     canonical_json,
     sha256,
 )
-from .errors import ReleaseConflict, ReleaseNotReady
+from .errors import ConfigurationError, ReleaseConflict, ReleaseNotReady
 from .registry import DatasetCrop, DatasetMembership, DatasetRelease
 
 if TYPE_CHECKING:
@@ -100,14 +102,64 @@ class ReleaseCatalog:
         if row.status != "draft" or not row.database_backed:
             raise ReleaseConflict("Only draft releases can be prepared or edited")
 
-    async def create(self, value: ReleaseDefinition) -> None:
-        """Validate and commit a draft, rejecting an existing name/version pair."""
+    async def create(
+        self, value: ReleaseDefinition, *, reuse_matching_draft: bool = False
+    ) -> ReleaseRegistration:
+        """Commit a new draft or return a matching draft when reuse is enabled."""
+        from .release import ReleaseRegistration
+
         value = ReleaseDefinition.model_validate(value.model_dump(mode="json"))
+        if not value.author.strip() or not value.conversion.code_revision.strip():
+            raise ConfigurationError("Author and conversion revision must be nonblank")
+        try:
+            validated_container = validate_container_name(self.container)
+        except BlobStorageError as error:
+            raise ConfigurationError("Invalid dataset container name") from error
+        if validated_container != self.container:
+            raise ConfigurationError(
+                "Dataset container name must be lowercase with no surrounding whitespace"
+            )
+
         try:
             async with self.sessions.begin() as session:
-                session.add(new_release(value, self.container))
+                row = new_release(value, self.container)
+                session.add(row)
+                await session.flush()
+                return ReleaseRegistration.from_row(row)
         except IntegrityError as error:
-            raise ReleaseConflict("Release name/version already exists") from error
+            if not reuse_matching_draft:
+                raise ReleaseConflict("Release name/version already exists") from error
+
+            # The unique constraint serializes concurrent creation. After the
+            # failed insert rolls back, lock the winner against publication.
+            async with self.sessions.begin() as session:
+                try:
+                    row = await self.row(session, value.name, value.version, lock=True)
+                except ReleaseNotReady:
+                    raise error from None
+                except ReleaseConflict:
+                    raise ReleaseConflict(
+                        "Release belongs to a different container. "
+                        "Use the original container or choose a new version"
+                    ) from None
+                if row.status != "draft":
+                    raise ReleaseConflict(
+                        f"Release is already {row.status}. "
+                        "Use publish-only mode to recover the existing release "
+                        "or choose a new version to export"
+                    ) from None
+                if not row.database_backed:
+                    raise ReleaseConflict(
+                        "Release is not a database-backed draft. Choose a new version"
+                    ) from None
+                if canonical_json(definition(row).model_dump(mode="json")) != (
+                    canonical_json(value.model_dump(mode="json"))
+                ):
+                    raise ReleaseConflict(
+                        "Draft creation metadata differs. "
+                        "Use the original metadata or choose a new version"
+                    ) from None
+                return ReleaseRegistration.from_row(row)
 
     async def metadata(self, name: str, version: str) -> ReleaseDefinition:
         """Read catalog metadata, rejecting legacy releases whose metadata is in blobs."""
