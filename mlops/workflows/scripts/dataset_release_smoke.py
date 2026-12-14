@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 from copy import deepcopy
+from hashlib import shake_256
 from io import BytesIO
 from uuid import UUID
 
@@ -74,7 +75,6 @@ def validate_target(name: str, container: str) -> str:
 
 def build_fixture(name: str) -> tuple[dict, list[ImageMembership], dict[str, bytes]]:
     """Build unique PNGs, full export paths, reviewed labels, and known splits."""
-    from hashlib import shake_256
 
     images, annotations, members, blobs = [], [], [], {}
     for index, split in enumerate(("train", "validation", "test", "train"), 1):

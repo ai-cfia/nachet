@@ -50,10 +50,6 @@ jobs:
 
   build-and-push-datasets:
     needs: version
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [runtime, curation-runtime]
     permissions:
       actions: read
       contents: read
@@ -64,10 +60,8 @@ jobs:
       working-directory: mlops/datasets
       dockerfile-folder-path: mlops
       dockerfile-path: mlops/datasets/Dockerfile
-      target: ${{ matrix.target }}
-      container-name: >-
-        ${{ matrix.target == 'runtime' && 'nachet-dataset-release' ||
-            'nachet-dataset-utilities' }}
+      target: runtime
+      container-name: nachet-dataset-release
       tag: ${{ github.sha }}
       release-version: ${{ needs.version.outputs.version }}
       registry: ghcr.io/ai-cfia

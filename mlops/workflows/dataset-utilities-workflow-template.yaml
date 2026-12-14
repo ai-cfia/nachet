@@ -33,11 +33,11 @@ spec:
         value: "70,15,15"
         description: Nonnegative train,test,validation percentages totaling 100; defaults to 70,15,15.
       - name: randomization-seed
-        value: 31337
+        value: "31337"
         description: Nonempty string seed for reproducible per-species sample ordering.
       - name: curation-image
-        description: FiftyOne dataset curation image. Use a digest to pin it.
-        value: ghcr.io/ai-cfia/nachet-dataset-utilities:main
+        description: Shared dataset runtime image. Use a digest to pin it.
+        value: ghcr.io/ai-cfia/nachet-dataset-release:main
   synchronization:
     mutexes:
       - name: nachet-label-set-merge
@@ -142,6 +142,9 @@ spec:
           readOnlyRootFilesystem: true
           capabilities:
             drop: [ALL]
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
 
     - name: merge-label-sets
       inputs:

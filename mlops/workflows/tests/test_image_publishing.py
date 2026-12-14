@@ -90,13 +90,9 @@ class ImagePublishingTest(unittest.TestCase):
         )
         self.assertEqual(preparation["with"]["target"], "${{ matrix.target }}")
         datasets = workflow("mlops-datasets")["jobs"]["build-and-push-datasets"]
-        self.assertEqual(
-            datasets["strategy"]["matrix"]["target"],
-            ["runtime", "curation-runtime"],
-        )
-        self.assertEqual(datasets["with"]["target"], "${{ matrix.target }}")
-        self.assertIn("nachet-dataset-release", datasets["with"]["container-name"])
-        self.assertIn("nachet-dataset-utilities", datasets["with"]["container-name"])
+        self.assertNotIn("matrix", datasets.get("strategy", {}))
+        self.assertEqual(datasets["with"]["target"], "runtime")
+        self.assertEqual(datasets["with"]["container-name"], "nachet-dataset-release")
 
     def test_preparation_keeps_prerelease_versions_for_previews(self):
         steps = workflow("mlops-preparation")["jobs"]["version"]["steps"]

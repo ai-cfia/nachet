@@ -1,9 +1,9 @@
 import logging
-import sys
 from collections import Counter
 from types import SimpleNamespace
 
 import pytest
+
 from dataset_curation import assign_splits, dataset_utilities
 from dataset_curation.assign_splits import (
     DEFAULT_PERCENTAGES,
@@ -219,7 +219,7 @@ def test_split_updates_only_samples_with_verified_target_detections(
         Detections=Detections,
         load_dataset=lambda name: dataset,
     )
-    monkeypatch.setitem(sys.modules, "fiftyone", fake_fiftyone)
+    monkeypatch.setattr(assign_splits, "fo", fake_fiftyone)
 
     with caplog.at_level(logging.INFO, logger=assign_splits.__name__):
         counts = assign_splits.assign_species_splits(

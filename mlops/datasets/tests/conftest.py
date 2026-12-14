@@ -17,6 +17,10 @@ def fiftyone(monkeypatch):
     monkeypatch.setenv("FIFTYONE_DATABASE_NAME", "fiftyone_dataset_test")
     monkeypatch.setenv("FIFTYONE_DO_NOT_TRACK", "true")
     fo = pytest.importorskip("fiftyone")
+    # Curation modules import FiftyOne during test collection.
+    monkeypatch.setattr(fo.config, "database_uri", uri)
+    monkeypatch.setattr(fo.config, "database_name", "fiftyone_dataset_test")
+    monkeypatch.setattr(fo.config, "do_not_track", True)
     assert fo.__version__ == "1.22.1"
     return fo
 

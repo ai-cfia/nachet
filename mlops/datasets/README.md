@@ -30,17 +30,20 @@ install wheels must also supply the matching standalone `nachet-blob` wheel.
 The dataset project explicitly declares the Azure Core, boto3, botocore, and
 Loguru dependencies used by its provider extensions.
 
-Run `uv sync --locked` and `uv run --no-sync python -I -m pytest` from this
-directory. The provider publication/readback tests construct both S3 and Azure
-adapters through `BlobStorageAdapter.from_environment()`, using deterministic
-SDK transports. CI additionally builds and installs both wheels in a separate
-environment, checks dependency compatibility, and runs `tests/check_install.py`
-to verify provider inheritance and the CLI without backend or legacy imports.
-These local checks do not contact live storage services.
+Run `uv sync --locked --group curation --group compatibility` and
+`uv run --no-sync python -I -m pytest` from this directory. The test suite
+imports the curation and Hugging Face Datasets dependencies at module scope;
+only the curation group is installed in the shared runtime. The provider
+publication/readback tests construct both S3 and Azure adapters through
+`BlobStorageAdapter.from_environment()`, using deterministic SDK transports.
+CI additionally builds and installs both wheels in a separate environment,
+checks dependency compatibility, and runs `tests/check_install.py` to verify
+provider inheritance and the CLI without backend or legacy imports. These local
+checks do not contact live storage services.
 
-The optional `curation` dependency group installs FiftyOne for the separate
-dataset-curation image. Set `DATASET_TEST_MONGO_URI` to a disposable MongoDB
-instance to run the FiftyOne integration tests; without it, those tests skip.
+The `curation` dependency group installs FiftyOne for curation commands and
+tests. Set `DATASET_TEST_MONGO_URI` to a disposable MongoDB instance to run the
+FiftyOne integration tests; without it, those tests skip.
 
 ## Database entities and files
 
@@ -157,15 +160,15 @@ encoding. The publisher verifies those bytes against
 ## Curate imported FiftyOne datasets
 
 Label merging and split assignment happen after samples are registered in
-FiftyOne. They live in `dataset_curation/` and run from the separate
-`nachet-dataset-utilities` image. The regular `nachet-dataset-release` image
-does not install FiftyOne; it consumes exported memberships and validates them.
+FiftyOne. They live in `dataset_curation/` and use the same
+`nachet-dataset-release` image as the release workflows. The curation workflow
+overrides the image's default release command to run the curation modules.
 See [preparation documentation](../preparation/README.md#post-registration-dataset-curation)
 for the registration step that precedes curation.
 
 Deploy `nachet-dataset-utilities` from
-`mlops/workflows/dataset-utilities-workflow-template.yaml` and the matching
-curation image. The Argo CD-managed Kustomize deployment should include the new
+`mlops/workflows/dataset-utilities-workflow-template.yaml` with the shared
+dataset image. The Argo CD-managed Kustomize deployment should include the new
 template and remove `nachet-label-set-merge`. Removing the old manifest from
 kustomization does not delete an already-deployed resource; delete it explicitly
 after the new template is available:
@@ -219,8 +222,8 @@ detection in it, or without a known species keep their current value.
 
 The percentages are comma-separated in `train,test,validation` order, must be
 finite and nonnegative, and must total 100. The default is `70,15,15`. The
-default randomization seed is `nachet-dataset-split-v1`; set a nonempty seed to
-reproduce an assignment. The same seed, species, and sample IDs produce the
+workflow defaults to seed `31337`; the standalone command defaults to
+`nachet-dataset-split-v1`. The same seed, species, and sample IDs produce the
 same assignment. Adding/removing eligible samples can change assignments.
 Within each species, samples are ordered by a seeded SHA-256 key; integer counts
 use largest remainders, with ties awarded in train, test, validation order.
@@ -469,7 +472,7 @@ contract; it does not change that external trainer or automatically wire MLflow.
 From `mlops/datasets/`:
 
 ```bash
-uv run pytest
+uv run --locked --group curation --group compatibility python -I -m pytest
 ```
 
 Provider tests run separately from `mlops/blob/` with `uv run pytest`.
@@ -478,8 +481,8 @@ The dataset CI job also runs when the sibling blob project changes.
 
 Set `NACHET_MODEL_CCDS` to the local `nachet-model-ccds` checkout to enable the
 compatibility test against its actual `nachetmodel/coco_to_hf_dataset.py`.
-Run `uv sync --locked --group compatibility` to install that optional check's
-HuggingFace dependency. It is not needed by the release publisher.
+The `compatibility` dependency group installs Hugging Face Datasets for the
+compatibility test. It is not needed by the release publisher.
 That test compares labels, decimal boxes and decoded pixels in all three saved
 splits. Without the variable, only that external compatibility test is skipped.
 
@@ -530,8 +533,6 @@ The image build uses the `mlops` context so `datasets` and `blob` stay siblings:
 
 ```bash
 docker build -f mlops/datasets/Dockerfile -t nachet-dataset-release:local mlops
-docker build --target curation-runtime -f mlops/datasets/Dockerfile \
-  -t nachet-dataset-utilities:local mlops
 ```
 
 The smoke helper lives in `../workflows/scripts/dataset_release_smoke.py`.
@@ -540,12 +541,11 @@ it is not part of the dataset release wheel. The build runs the dataset tests
 before producing the non-root runtime.
 `.github/workflows/mlops-datasets-build.yml` builds and signs
 `ghcr.io/ai-cfia/nachet-dataset-release` using the existing PR, commit, branch and
-version tag patterns. The workflow's `image` parameter accepts a PR tag or digest
-to test the intended code rather than the default `main` image.
-The same build workflow publishes the separate
-`ghcr.io/ai-cfia/nachet-dataset-utilities` curation image, which installs the
-optional `curation` dependency group containing FiftyOne. The release `runtime`
-target does not install that group.
+version tag patterns. The release and smoke workflows use the `image`
+parameter, and dataset utilities uses `curation-image`; pass a PR tag or digest
+to test the intended code rather than the default `main` image. The shared
+runtime includes FiftyOne for curation but not Hugging Face Datasets or test
+dependencies.
 
 Provision the existing bucket and standalone registry using the migration runbook
 above. Provide a Kubernetes Secret named `nachet-dataset-release` containing:
@@ -617,8 +617,6 @@ uv run --project mlops/datasets --no-sync python -I -m pytest \
 The configuration adds the MLOps and repository roots to pytest's import path so
 the provider package and the fixture module can be imported through `blob` and
 `mlops.datasets.tests`, respectively. The image's checks stage preserves that
-module layout, mounts both test directories, and runs them together. Neither
-runtime image includes the repository's test files or the Argo template mounted
-for those tests. Only the release image includes the smoke helper that the Argo
-smoke workflow runs. Test-only changes do not trigger the image build workflow;
-the checks still run as part of builds triggered by other changes.
+module layout, mounts both test directories, and runs them together. The
+runtime image includes the smoke helper that the Argo smoke workflow runs, but
+not the repository's test files or the Argo template mounted for those tests.

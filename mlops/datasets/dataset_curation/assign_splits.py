@@ -12,6 +12,8 @@ from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from itertools import batched
 
+import fiftyone as fo
+
 logger = logging.getLogger(__name__)
 SPLITS = ("train", "test", "validation")
 DEFAULT_PERCENTAGES = "70,15,15"
@@ -85,8 +87,6 @@ def assign_species_splits(
         ",".join(str(value) for value in percentages),
         seed,
     )
-    import fiftyone as fo
-
     dataset = fo.load_dataset(dataset_name)
     if dataset.media_type == "group":
         raise ValueError("Split assignment requires a dataset without group slices")

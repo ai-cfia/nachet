@@ -22,6 +22,9 @@ from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from blob.exceptions import BlobAlreadyExistsError, BlobNotFoundError
+from botocore.exceptions import ClientError
+from datasets import Dataset
+from datasets import Image as HFImage
 from PIL import Image
 from sqlalchemy import MetaData, Table, func, select
 from sqlalchemy.exc import IntegrityError
@@ -38,8 +41,14 @@ from dataset_release.contract import (
 )
 from dataset_release.fiftyone_export import ImageMembership, remap_coco
 from dataset_release.providers import create_dataset_blob_storage_client
+from dataset_release.providers import s3 as s3_client
 from dataset_release.reader import ReleasedDataset
-from dataset_release.registry import Base, DatasetMembership, DatasetRelease
+from dataset_release.registry import (
+    Base,
+    DatasetCrop,
+    DatasetMembership,
+    DatasetRelease,
+)
 from dataset_release.release import DatasetController, ReleaseConflict, ReleaseNotReady
 from dataset_release.settings import Settings
 from dataset_release.storage import BlobStorageAdapter
@@ -654,8 +663,6 @@ async def test_database_workflow_generates_documents_without_saved_json(release_
 @pytest.mark.asyncio
 @pytest.mark.parametrize("target", ["conversion", "membership", "labels", "crop"])
 async def test_generated_manifest_detects_database_changes(release_env, target):
-    from dataset_release.registry import DatasetCrop
-
     controller, storage, sessions = release_env
     spec = specification(storage)
     registration = await controller.publish_release(spec)
@@ -866,9 +873,6 @@ async def test_current_detector_loader_matches_released_records(release_env, tmp
     )
     module = importlib.util.module_from_spec(module_spec)
     module_spec.loader.exec_module(module)
-    from datasets import Dataset
-    from datasets import Image as HFImage
-
     controller, storage, _ = release_env
     spec = specification(storage)
     await controller.publish_release(spec)
@@ -977,8 +981,6 @@ async def test_migration_matches_orm_and_downgrades(tmp_path):
 
 @pytest.mark.asyncio
 async def test_s3_non_overwriting_upload_uses_atomic_condition():
-    from botocore.exceptions import ClientError
-
     client = Mock()
     client.put_object.side_effect = ClientError(
         {"Error": {"Code": "PreconditionFailed"}}, "PutObject"
@@ -994,8 +996,6 @@ async def test_s3_non_overwriting_upload_uses_atomic_condition():
 
 @pytest.mark.asyncio
 async def test_s3_successful_upload_preserves_overwrite_behavior():
-    from datetime import UTC, datetime
-
     client = Mock()
     client.meta.endpoint_url = "https://s3.example.test"
     client.put_object.return_value = {"ETag": '"etag"'}
@@ -1015,8 +1015,6 @@ async def test_s3_successful_upload_preserves_overwrite_behavior():
 
 @pytest.mark.asyncio
 async def test_s3_download_closes_stream_and_translates_missing_object():
-    from botocore.exceptions import ClientError
-
     client = Mock()
     stream = BytesIO(b"image-bytes")
     client.get_object.return_value = {"Body": stream}
@@ -1123,8 +1121,6 @@ def test_registry_configuration_is_explicit(monkeypatch):
 
 
 def test_s3_configuration_preserves_standard_region_and_credential_chain(monkeypatch):
-    from dataset_release.providers import s3 as s3_client
-
     for name in (
         "S3_REGION_NAME",
         "AWS_REGION",

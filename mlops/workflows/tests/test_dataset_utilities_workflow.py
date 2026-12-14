@@ -18,7 +18,7 @@ def test_dataset_utilities_workflow_is_ordered_and_optional():
     assert parameters["merge-enabled"]["value"] == "false"
     assert parameters["split-enabled"]["value"] == "false"
     assert parameters["split-percentages"]["value"] == "70,15,15"
-    assert parameters["randomization-seed"]["value"] == "nachet-dataset-split-v1"
+    assert parameters["randomization-seed"]["value"] == "31337"
 
     steps = templates["dataset-utilities"]["steps"]
     assert [[step["name"] for step in group] for group in steps] == [
@@ -54,5 +54,5 @@ def test_dataset_utilities_workflow_is_ordered_and_optional():
         "dataset_curation.dataset_utilities",
     ]
     assert parameters["curation-image"]["value"] == (
-        "ghcr.io/ai-cfia/nachet-dataset-utilities:main"
+        "ghcr.io/ai-cfia/nachet-dataset-release:main"
     )
