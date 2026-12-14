@@ -5,6 +5,7 @@ from threading import Event
 
 import pytest
 import yaml
+
 from dataset_curation import merge_label_sets as label_merge
 from dataset_curation.merge_label_sets import main, merge_label_sets
 
