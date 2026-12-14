@@ -1,6 +1,6 @@
 import pytest
 
-from merge_label_sets import main
+from dataset_curation.merge_label_sets import main
 
 
 @pytest.mark.parametrize("sources", ["boxes_a", '"boxes_a"', "[]", "[1]", '[" "]'])

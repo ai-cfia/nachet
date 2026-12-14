@@ -5,9 +5,8 @@ from threading import Event
 
 import pytest
 import yaml
-
-import merge_label_sets as label_merge
-from merge_label_sets import main, merge_label_sets
+from dataset_curation import merge_label_sets as label_merge
+from dataset_curation.merge_label_sets import main, merge_label_sets
 
 
 def test_workflow_merges_verified_boxes_in_source_order(
@@ -86,13 +85,17 @@ def test_workflow_merges_verified_boxes_in_source_order(
 
     path = (
         Path(__file__).resolve().parents[2]
-        / "workflows/label-set-merge-workflow-template.yaml"
+        / "workflows/dataset-utilities-workflow-template.yaml"
     )
     spec = yaml.safe_load(path.read_text())["spec"]
-    (template,) = spec["templates"]
-    assert spec["entrypoint"] == template["name"]
-    container = template["container"]
-    assert container["command"] == ["python", "/opt/preparation/merge_label_sets.py"]
+    templates = {item["name"]: item for item in spec["templates"]}
+    assert spec["entrypoint"] == "dataset-utilities"
+    container = templates["merge-label-sets"]["container"]
+    assert container["command"] == [
+        "python",
+        "-m",
+        "dataset_curation.merge_label_sets",
+    ]
     values = {
         "dataset-name": review_name,
         "source-label-sets": json.dumps(source_fields),
@@ -101,7 +104,7 @@ def test_workflow_merges_verified_boxes_in_source_order(
     args = []
     for argument in container["args"]:
         for parameter, value in values.items():
-            expression = f"""{{{{=sprig.replace("$", "$$", workflow.parameters['{parameter}'])}}}}"""
+            expression = f"""{{{{=sprig.replace("$", "$$", inputs.parameters['{parameter}'])}}}}"""
             argument = argument.replace(expression, value.replace("$", "$$"))
         args.append(argument.replace("$$", "$"))
     publishing = Event()
@@ -175,7 +178,7 @@ def test_workflow_merges_verified_boxes_in_source_order(
 
 
 def test_merge_refuses_invalid_fields_and_cleans_up_an_interrupted_write(
-    fiftyone, review_name, monkeypatch
+    fiftyone, review_name, monkeypatch, caplog
 ):
     fo = fiftyone
     dataset = fo.Dataset(review_name)
@@ -207,8 +210,14 @@ def test_merge_refuses_invalid_fields_and_cleans_up_an_interrupted_write(
 
     with monkeypatch.context() as scoped:
         scoped.setattr(fo.Dataset, "rename_sample_field", interrupt_rename)
-        with pytest.raises(RuntimeError, match="interrupted"):
-            merge_label_sets(review_name, ["boxes_first"], "boxes_combined")
+        with caplog.at_level(logging.INFO, logger=label_merge.__name__):
+            with pytest.raises(RuntimeError, match="interrupted"):
+                merge_label_sets(review_name, ["boxes_first"], "boxes_combined")
+    assert any(
+        record.levelno == logging.ERROR
+        and "Label-set merge failed" in record.getMessage()
+        for record in caplog.records
+    )
 
     dataset.reload()
     assert set(dataset.get_field_schema()) == original_schema

@@ -11,22 +11,45 @@ RUN apt-get update \
 COPY blob /opt/mlops/blob
 COPY datasets/pyproject.toml datasets/uv.lock ./
 COPY datasets/dataset_release ./dataset_release
+COPY datasets/dataset_curation ./dataset_curation
 COPY datasets/utility ./utility
-COPY workflows/scripts/dataset_release_smoke.py /opt/workflows/scripts/dataset_release_smoke.py
 ENV HOME=/tmp \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 FROM base AS checks
 RUN uv sync --locked --no-cache
-# Test sources are temporary bind mounts, not files stored in image layers.
+COPY workflows/scripts/dataset_release_smoke.py /opt/workflows/scripts/dataset_release_smoke.py
+# Test sources and fixtures are mounted only for the test run.
 RUN --mount=type=bind,source=datasets/tests,target=/opt/mlops/datasets/tests \
     --mount=type=bind,source=datasets/migrations,target=/opt/mlops/datasets/migrations \
     --mount=type=bind,source=datasets/alembic.ini,target=/opt/mlops/datasets/alembic.ini \
     --mount=type=bind,source=workflows/tests,target=/opt/workflows/tests \
+    --mount=type=bind,source=workflows/dataset-utilities-workflow-template.yaml,target=/opt/workflows/dataset-utilities-workflow-template.yaml \
+    --mount=type=bind,source=workflows/dataset-utilities-workflow-template.yaml,target=/opt/mlops/workflows/dataset-utilities-workflow-template.yaml \
     --network=none \
     uv run --no-sync python -I -m pytest -c pyproject.toml \
-      tests /opt/workflows/tests/test_dataset_release_smoke.py -q
+      tests /opt/workflows/tests/test_dataset_release_smoke.py \
+      /opt/workflows/tests/test_dataset_utilities_workflow.py -q
+
+# Exercise curation integrations in a separate dependency environment.
+FROM base AS curation-checks
+RUN uv sync --locked --group curation --no-cache
+RUN --mount=type=bind,source=datasets/tests,target=/opt/mlops/datasets/tests \
+    --mount=type=bind,source=workflows/dataset-utilities-workflow-template.yaml,target=/opt/mlops/workflows/dataset-utilities-workflow-template.yaml \
+    --network=none \
+    uv run --no-sync python -I -m pytest -c pyproject.toml \
+      tests/test_dataset_utilities.py tests/test_merge_label_sets.py \
+      tests/test_fiftyone_curation.py tests/test_assign_splits_integration.py -q
+
+# Keep FiftyOne in the curation image only; the publisher runtime stays lean.
+FROM base AS curation-runtime
+RUN uv sync --locked --no-dev --group curation --no-cache
+ENV PATH="/opt/mlops/datasets/.venv/bin:$PATH" \
+    FIFTYONE_DO_NOT_TRACK=true
+COPY --from=curation-checks /opt/mlops/datasets/dataset_curation ./dataset_curation
+USER 10001:10001
+ENTRYPOINT ["python"]
 
 # Start from base so the runtime excludes the checks stage's test dependencies.
 FROM base AS runtime

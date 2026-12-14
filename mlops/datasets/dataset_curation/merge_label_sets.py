@@ -12,7 +12,7 @@ from threading import Event, Thread
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from progress_logging import PROGRESS_INTERVAL_SECONDS
+PROGRESS_INTERVAL_SECONDS = 300
 
 if TYPE_CHECKING:
     import fiftyone as fo
@@ -157,6 +157,11 @@ def merge_label_sets(
         dataset.reload()
         dataset.rename_sample_field(staging_field, destination)
     except BaseException:
+        logger.exception(
+            "Label-set merge failed on dataset %r during %s",
+            dataset_name,
+            phase,
+        )
         if dataset is not None and staging_field is not None:
             phase = "cleaning up the staged field"
             try:

@@ -803,7 +803,6 @@ async def test_cli_publishes_database_release_and_exports_manifest(
         "negative_box",
         "nan_box",
         "duplicate_split",
-        "specimen_split",
         "unknown_field",
         "boolean_box",
         "invalid_area",
@@ -829,8 +828,6 @@ def test_invalid_specs_fail_before_publication(change):
         annotation["bbox"][0] = float("nan")
     elif change == "duplicate_split":
         spec["coco"]["images"][1]["file_name"] = image["file_name"]
-    elif change == "specimen_split":
-        spec["coco"]["images"][1]["sources"] = image["sources"]
     elif change == "unknown_field":
         spec["unrecognized_setting"] = True
     elif change == "boolean_box":
@@ -838,6 +835,20 @@ def test_invalid_specs_fail_before_publication(change):
     elif change == "invalid_area":
         annotation["area"] = float("inf")
     with pytest.raises(ValueError):
+        ReleaseSpec.model_validate(spec)
+
+
+def test_specimen_group_across_splits_warns_without_blocking_release():
+    spec = specification(MemoryStorage()).model_dump(mode="json")
+    spec["coco"]["images"][1]["sources"] = spec["coco"]["images"][0]["sources"]
+    with pytest.warns(UserWarning, match="Known specimen group spans dataset splits"):
+        ReleaseSpec.model_validate(spec)
+
+
+def test_duplicate_image_path_across_splits_still_fails():
+    spec = specification(MemoryStorage()).model_dump(mode="json")
+    spec["coco"]["images"][1]["file_name"] = spec["coco"]["images"][0]["file_name"]
+    with pytest.raises(ValueError, match="Image appears in different splits"):
         ReleaseSpec.model_validate(spec)
 
 

@@ -257,16 +257,8 @@ async def verify_fixture(
     else:
         raise SmokeCheckError("Changed inputs replaced an immutable release")
     images = list(reader.coco.images)
-    images[1] = images[1].model_copy(
-        update={
-            "sources": [
-                images[1]
-                .sources[0]
-                .model_copy(
-                    update={"specimen_group": images[0].sources[0].specimen_group}
-                )
-            ]
-        }
+    images[1] = images[0].model_copy(
+        update={"id": images[1].id, "split": images[1].split}
     )
     leaking = spec.model_copy(
         update={"coco": reader.coco.model_copy(update={"images": images})}
@@ -276,7 +268,7 @@ async def verify_fixture(
     except ValueError as error:
         check("different splits" in str(error), "Unexpected split validation failure")
     else:
-        raise SmokeCheckError("Specimen leakage between splits was accepted")
+        raise SmokeCheckError("Duplicate image path across splits was accepted")
     wrong_hash = "0" * 64 if expected_hash != "0" * 64 else "1" * 64
     try:
         await ReleasedDataset.open(controller, name, VERSION, wrong_hash)

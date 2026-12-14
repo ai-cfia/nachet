@@ -38,6 +38,10 @@ environment, checks dependency compatibility, and runs `tests/check_install.py`
 to verify provider inheritance and the CLI without backend or legacy imports.
 These local checks do not contact live storage services.
 
+The optional `curation` dependency group installs FiftyOne for the separate
+dataset-curation image. Set `DATASET_TEST_MONGO_URI` to a disposable MongoDB
+instance to run the FiftyOne integration tests; without it, those tests skip.
+
 ## Database entities and files
 
 | Entity | Stored information |
@@ -140,11 +144,120 @@ publication; detection-only is the default. Creation reserves a unique name and
 version with status `draft`. There is no metadata JSON input or template to keep
 in sync.
 
-The dataset curator assigns `train`, `validation` or `test` before preparation.
-Known `specimen_group` values must not span splits. Neither the exporter nor the
-publisher invents splits or specimen identities. PNG hashes identify the exact
-saved file bytes, including PNG encoding. The publisher verifies those bytes
-against `png/detection/<sha256>.png` in the selected container.
+Each release needs explicit `train`, `validation` or `test` membership before
+export. Curators can assign it in the FiftyOne dataset-utilities workflow before
+exporting reviewed labels. Known `specimen_group` values crossing splits emit a
+warning because sample-level splitting can leak related specimens between
+evaluation sets; publication is not blocked. Duplicate image paths across splits
+remain invalid. Neither the exporter nor the publisher invents splits or specimen
+identities. PNG hashes identify the exact saved file bytes, including PNG
+encoding. The publisher verifies those bytes against
+`png/detection/<sha256>.png` in the selected container.
+
+## Curate imported FiftyOne datasets
+
+Label merging and split assignment happen after samples are registered in
+FiftyOne. They live in `dataset_curation/` and run from the separate
+`nachet-dataset-utilities` image. The regular `nachet-dataset-release` image
+does not install FiftyOne; it consumes exported memberships and validates them.
+See [preparation documentation](../preparation/README.md#post-registration-dataset-curation)
+for the registration step that precedes curation.
+
+Deploy `nachet-dataset-utilities` from
+`mlops/workflows/dataset-utilities-workflow-template.yaml` and the matching
+curation image. The Argo CD-managed Kustomize deployment should include the new
+template and remove `nachet-label-set-merge`. Removing the old manifest from
+kustomization does not delete an already-deployed resource; delete it explicitly
+after the new template is available:
+
+```bash
+kubectl delete workflowtemplate nachet-label-set-merge \
+  -n argo-workflows --ignore-not-found
+```
+
+The merge operation keeps its existing behavior: copy verified detections from
+the ordered source fields into a new field. On each sample it skips a box if its
+intersection over union (IoU) with a kept box from an earlier field exceeds 95%.
+Matching uses box coordinates regardless of class. Exactly 95% overlap keeps
+both boxes.
+
+Both operations default to disabled. Choose merge, split, or both. A run with
+neither enabled fails validation before mutating the dataset. Split-only runs
+must name one existing detection field. When both are enabled, merge runs first
+and split targets the new merged destination field.
+
+### Merge only
+
+```bash
+argo submit -n argo-workflows --from workflowtemplate/nachet-dataset-utilities \
+  -p dataset-name=collection-01-review \
+  -p merge-enabled=true \
+  -p 'source-label-sets=["boxes_20261119","boxes_sam3"]' \
+  -p combined-label-set=boxes_combined
+```
+
+Use a new top-level field name. The merge refuses to overwrite an existing
+field. Samples with no verified detections have no value in the merged field.
+
+### Split only
+
+```bash
+argo submit -n argo-workflows --from workflowtemplate/nachet-dataset-utilities \
+  -p dataset-name=collection-01-review \
+  -p split-enabled=true \
+  -p split-label-set=boxes_combined \
+  -p split-percentages=70,15,15 \
+  -p randomization-seed=review-split-v1
+```
+
+`split-label-set` names exactly one FiftyOne `Detections` field. Only samples
+with at least one detection tagged `verified` in this field and a nonempty
+`source_species` are eligible. A verified detection in another field does not
+qualify a sample. Every eligible sample's existing sample-level `split` value
+is overwritten; samples outside the target label set, without a verified
+detection in it, or without a known species keep their current value.
+
+The percentages are comma-separated in `train,test,validation` order, must be
+finite and nonnegative, and must total 100. The default is `70,15,15`. The
+default randomization seed is `nachet-dataset-split-v1`; set a nonempty seed to
+reproduce an assignment. The same seed, species, and sample IDs produce the
+same assignment. Adding/removing eligible samples can change assignments.
+Within each species, samples are ordered by a seeded SHA-256 key; integer counts
+use largest remainders, with ties awarded in train, test, validation order.
+Small species may consequently receive zero samples in one or more splits.
+Counts by species and in total, plus exclusion counts, are logged.
+
+Splits are stored on the sample, not on the label field. Changing the split
+while targeting one label set also changes it for any other label sets on the
+same sample.
+
+### Merge and split
+
+```bash
+argo submit -n argo-workflows --from workflowtemplate/nachet-dataset-utilities \
+  -p dataset-name=collection-01-review \
+  -p merge-enabled=true \
+  -p split-enabled=true \
+  -p 'source-label-sets=["boxes_20261119","boxes_sam3"]' \
+  -p combined-label-set=boxes_combined \
+  -p split-percentages=70,15,15 \
+  -p randomization-seed=review-split-v1
+```
+
+The workflow merges first and assigns splits only after a successful merge. The
+operations are sequential, not transactional. If merging succeeds but split
+assignment fails, retry with split-only targeting the merged destination field;
+the merge destination cannot be reused as a new merge destination.
+
+Splitting is per sample, not per specimen. Photos of the same physical
+specimen can land in different splits and inflate evaluation metrics.
+Publication warns when a known `specimen_group` crosses splits, but does not
+block release. Duplicate image paths across splits remain invalid. Review the
+warning and consider the evaluation leakage risk before publishing.
+
+To export the selected labels with `nachet-dataset-release`, pass
+`--label-field <field> --label-tag verified` to the
+[FiftyOne exporter](#prepare-reviewed-labels).
 
 ## Prepare reviewed labels
 
@@ -394,7 +507,8 @@ category IDs and three classification crops. It tests exact export-path matching
 provenance, decimal boxes, category mapping, crop pixels, and saved splits. It
 removes one image to prove publication stays incomplete, restores it, then calls
 the **same release template** to finish publication. It checks identical retries,
-immutable inputs, split leakage, wrong manifest pins and corrupt bytes.
+immutable inputs, duplicate image paths across splits, wrong manifest pins and
+corrupt bytes.
 
 The smoke run uses `dataset-smoke-<workflow UUID>/v1` and a PostgreSQL schema
 named `nachet_smoke_<workflow UUID without dashes>`. The seed pod creates and
@@ -416,6 +530,8 @@ The image build uses the `mlops` context so `datasets` and `blob` stay siblings:
 
 ```bash
 docker build -f mlops/datasets/Dockerfile -t nachet-dataset-release:local mlops
+docker build --target curation-runtime -f mlops/datasets/Dockerfile \
+  -t nachet-dataset-utilities:local mlops
 ```
 
 The smoke helper lives in `../workflows/scripts/dataset_release_smoke.py`.
@@ -426,6 +542,10 @@ before producing the non-root runtime.
 `ghcr.io/ai-cfia/nachet-dataset-release` using the existing PR, commit, branch and
 version tag patterns. The workflow's `image` parameter accepts a PR tag or digest
 to test the intended code rather than the default `main` image.
+The same build workflow publishes the separate
+`ghcr.io/ai-cfia/nachet-dataset-utilities` curation image, which installs the
+optional `curation` dependency group containing FiftyOne. The release `runtime`
+target does not install that group.
 
 Provision the existing bucket and standalone registry using the migration runbook
 above. Provide a Kubernetes Secret named `nachet-dataset-release` containing:
@@ -497,5 +617,8 @@ uv run --project mlops/datasets --no-sync python -I -m pytest \
 The configuration adds the MLOps and repository roots to pytest's import path so
 the provider package and the fixture module can be imported through `blob` and
 `mlops.datasets.tests`, respectively. The image's checks stage preserves that
-module layout, mounts both test directories, runs them together, and omits all
-test files from the runtime image.
+module layout, mounts both test directories, and runs them together. Neither
+runtime image includes the repository's test files or the Argo template mounted
+for those tests. Only the release image includes the smoke helper that the Argo
+smoke workflow runs. Test-only changes do not trigger the image build workflow;
+the checks still run as part of builds triggered by other changes.

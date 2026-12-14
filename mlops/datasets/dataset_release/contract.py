@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import re
+import warnings
 from collections import Counter
 from datetime import date
 from typing import Annotated, Any, Literal
@@ -110,10 +111,11 @@ class ReviewedCoco(BaseModel):
 
     @model_validator(mode="after")
     def validate_references(self) -> ReviewedCoco:
-        """Reject duplicate IDs, broken references, invalid boxes, and split leakage.
+        """Reject invalid references while warning about known specimen leakage.
 
-        Image paths and specimen groups must stay within one split. Extra COCO
-        metadata must also serialize as finite JSON.
+        Image paths must stay within one split. Cross-split specimen groups warn
+        because independent sample splitting is supported. Extra COCO metadata
+        must also serialize as finite JSON.
         """
         for name in ("images", "categories", "annotations"):
             items = getattr(self, name)
@@ -124,20 +126,30 @@ class ReviewedCoco(BaseModel):
             raise ValueError("Category names must be unique")
         images = {image.id: image for image in self.images}
         categories = {category.id for category in self.categories}
-        groups: dict[tuple[str, str], str] = {}
+        image_splits: dict[str, str] = {}
+        specimen_splits: dict[str, set[str]] = {}
         for image in self.images:
-            identities = [("file", image.file_name)]
-            identities.extend(
-                ("specimen", source.specimen_group)
-                for source in image.sources
-                if source.specimen_group
-            )
-            for identity in identities:
-                if identity in groups and groups[identity] != image.split:
-                    raise ValueError(
-                        f"Image/specimen appears in different splits: {identity}"
+            if (
+                image.file_name in image_splits
+                and image_splits[image.file_name] != image.split
+            ):
+                raise ValueError(
+                    f"Image appears in different splits: {image.file_name!r}"
+                )
+            image_splits[image.file_name] = image.split
+            for source in image.sources:
+                if source.specimen_group:
+                    specimen_splits.setdefault(source.specimen_group, set()).add(
+                        image.split
                     )
-                groups[identity] = image.split
+        for specimen_group, splits in specimen_splits.items():
+            if len(splits) > 1:
+                warnings.warn(
+                    "Known specimen group spans dataset splits; evaluation metrics "
+                    f"may be inflated: {specimen_group!r} ({', '.join(sorted(splits))})",
+                    UserWarning,
+                    stacklevel=2,
+                )
         for annotation in self.annotations:
             if (
                 annotation.image_id not in images

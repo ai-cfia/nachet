@@ -28,8 +28,9 @@ dependencies = [
 nachet-dataset-release = "dataset_release.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8.4,<10", "pytest-asyncio>=1,<2", "ruff>=0.13,<1"]
+dev = ["pytest>=8.4,<10", "pytest-asyncio>=1,<2", "ruff>=0.13,<1", "pyyaml>=6,<7"]
 compatibility = ["datasets==4.4.1"]
+curation = ["fiftyone==1.22.1"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["dataset_release", "utility"]
@@ -39,7 +40,7 @@ nachet-blob = { path = "../blob", editable = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["..", "../.."]
+pythonpath = [".", "..", "../.."]
 asyncio_mode = "strict"
 
 [tool.ruff]
