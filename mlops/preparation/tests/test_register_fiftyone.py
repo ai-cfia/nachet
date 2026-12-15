@@ -35,6 +35,7 @@ def test_registration_carries_per_source_and_prelabel_provenance(
         dataset_exists=lambda name: False,
         Dataset=lambda **kwargs: dataset,
         StringField=object(),
+        ImageMetadata=lambda **kwargs: SimpleNamespace(**kwargs),
         types=SimpleNamespace(COCODetectionDataset=object()),
     )
     monkeypatch.setitem(sys.modules, "fiftyone", fo)
@@ -62,6 +63,8 @@ def test_registration_carries_per_source_and_prelabel_provenance(
                         "id": 4,
                         "file_name": "png/detection/test.png",
                         "image_sha256": "test",
+                        "width": 80,
+                        "height": 40,
                         "split": None,
                         "sources": [source],
                         **status_field,
@@ -84,6 +87,8 @@ def test_registration_carries_per_source_and_prelabel_provenance(
         call("sam3_hf_transformers-test-weights", label_fields="boxes_20261120"),
     ]
     assert sample["sources"] == [source]
+    assert sample["metadata"].width == 80
+    assert sample["metadata"].height == 40
     assert sample["prelabel_status"] == expected_status
     dataset.add_sample_field.assert_any_call("prelabel_status", fo.StringField)
     assert sample["prelabel_project_version"] == "0.2.1"

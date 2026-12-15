@@ -31,8 +31,8 @@ The dataset project explicitly declares the Azure Core, boto3, botocore, and
 Loguru dependencies used by its provider extensions.
 
 Run `uv sync --locked` and `uv run --no-sync python -I -m pytest` from this
-directory. FiftyOne is a runtime dependency for curation and is also installed
-by consumers of the dataset wheel. Hugging Face Datasets is test-only. The provider
+directory. FiftyOne is a runtime dependency for curation and export.
+Hugging Face Datasets is test-only. The provider
 publication/readback tests construct both S3 and Azure adapters through
 `BlobStorageAdapter.from_environment()`, using deterministic SDK transports.
 CI additionally builds and installs both wheels in a separate environment,
@@ -141,9 +141,9 @@ uv run python -m dataset_release --container training-datasets \
 `--setting KEY=VALUE` accepts a JSON value or plain text. Record the actual
 revision/settings used to prepare the PNGs. Optional `--previous-version` records
 a prior-version reference. `--generate-crops` enables classification crops at
-publication; detection-only is the default. Creation reserves a unique name and
-version with status `draft`. There is no metadata JSON input or template to keep
-in sync.
+publication. Without it, the release remains detector-only. A classifier-ready
+release must generate crops. Creation reserves a unique name and version with
+status `draft`. There is no metadata JSON input or template to keep in sync.
 
 Each release needs explicit `train`, `validation` or `test` membership before
 export. Curators can assign it in the FiftyOne dataset-utilities workflow before
@@ -256,9 +256,9 @@ Publication warns when a known `specimen_group` crosses splits, but does not
 block release. Duplicate image paths across splits remain invalid. Review the
 warning and consider the evaluation leakage risk before publishing.
 
-To export the selected labels with `nachet-dataset-release`, pass
-`--label-field <field> --label-tag verified` to the
-[FiftyOne exporter](#prepare-reviewed-labels).
+To prepare a release from the selected labels, submit `nachet-dataset-release`
+with `label-set-name` set to that field. The workflow always selects the
+`verified` tag.
 
 ## Prepare reviewed labels
 
@@ -268,37 +268,44 @@ boxes, extra attributes, and source provenance for the selected records.
 
 ### From FiftyOne
 
-Run in the annotation environment with FiftyOne installed and access to its
-dataset database, the MLOps registry, and the local media when hashing or image
-metadata requires it. FiftyOne is intentionally not a publisher dependency.
-Install the two sibling packages using the annotation interpreter if needed:
+Run the default release workflow or use the dataset release package's `prepare`
+command. It requires an explicit
+`FIFTYONE_DATABASE_URI`; it never falls back to a local FiftyOne database.
+Prepared datasets provide `image_sha256` and saved image dimensions, so media
+paths do not need to be mounted in the export pod:
 
 ```bash
-python -m pip install -e ../blob -e .
-python -m dataset_release.fiftyone_export \
-  --container training-datasets --name reviewed-seeds --version v1 \
-  --dataset seeds --label-field boxes_sam3 --label-tag verified
+uv sync --project mlops/datasets --locked
+uv run --project mlops/datasets --no-sync python \
+  -m dataset_release --container training-datasets \
+  prepare reviewed-seeds v1 \
+  --fiftyone-dataset-name seeds --label-field boxes_sam3 \
+  --author reviewer --conversion-revision png-converter-v1 \
+  --settings-json '{"mode":"RGB"}' --generate-crops true
 ```
 
-With `--label-tag verified`, the exporter keeps detections in `boxes_sam3`
+The preparation command keeps detections in `boxes_sam3`
 that carry the `verified` label tag. An image with mixed tags contributes only
 its verified boxes. Images with no matching boxes are excluded, and an empty
 selection fails before saving the draft.
 
-Use `--view` to start from a saved view and keep the split, hash and source fields
-in that view. Omit `--label-tag` to export every detection in the selected field
-and include empty `Detections` for reviewed negatives. Every selected sample
-needs an explicit `split` and a `Detections` field. Optional `sha256`
-identifies the stored PNG bytes. Otherwise a `<sha256>.png` filename supplies the
-hash, or the script hashes the exact local file bytes. Optional `sources` is a
-list of provenance records. If absent, the original path and FiftyOne sample ID
-are recorded. Use `--split-field`, `--sha256-field` and `--sources-field` for other
-field names. Image dimensions must be in FiftyOne metadata or readable from media.
+The one-step command uses `verified`, `image_sha256`, `split`, and `sources`
+as its fixed field contract. Every selected sample needs an explicit `split`
+and a `Detections` field. Optional `sources` is a list of provenance records;
+when absent, the original path and FiftyOne sample ID are recorded. Image
+dimensions must be saved in FiftyOne metadata; the exporter checks them against
+the labels-only COCO result and does not read media files. The lower-level
+`fiftyone_export` command additionally supports `--view` and custom
+`--split-field`, `--sha256-field`, and `--sources-field` inputs.
+Set `--generate-crops false` only for a detector-only release. The classifier
+reader requires the generated crops and rejects a release without a crop recipe.
 
 The exporter writes only temporary labels with `export_media=False` and
 `abs_paths=True`, then saves the resulting membership and labels in SQL. It
 does not copy images. Pause annotation edits during export; the script does not
-lock the FiftyOne App. Register the draft metadata before starting the export.
+lock the FiftyOne App. Preparation validates the full export before saving a
+matching internal draft. The lower-level `fiftyone_export` module remains
+available for operators working with an explicitly pre-registered draft.
 
 ### From an existing web COCO export
 
@@ -495,14 +502,29 @@ compatibility, live PostgreSQL deployment, GPU training quality or throughput.
 ## Argo release and smoke workflows
 
 `../workflows/dataset-release-workflow-template.yaml` defines
-`nachet-dataset-release`. It publishes an existing prepared release, passes the
-returned manifest SHA-256 to a separate validation pod, and exposes
-`dataset-reference` and `manifest-sha256` output parameters. Submission is the
-explicit publication action; the template does not create drafts, assign splits,
-export a live FiftyOne view, or run migrations. Use the preparation commands above
-before submitting it.
+`nachet-dataset-release`. Its default `source-mode=fiftyone` runs one
+`prepare-release` pod, followed by the existing publish and validate pods.
+Supply `fiftyone-dataset-name`, `label-set-name`, `author`,
+`conversion-revision`, and `conversion-settings` (a JSON object). The
+preparation operation validates the complete request, exports only `verified`
+detections from the named field using `image_sha256`, and records a matching SQL
+draft internally before publication. The FiftyOne dataset name is independent
+of the release `dataset-name`.
 
-`nachet-dataset-release-smoke` creates four tiny PNGs with separate train,
+The export path uses `fiftyone-credentials-secret` (default
+`nachet-preparation-cold-s3`) for `FIFTYONE_DATABASE_URI` and optional
+`FIFTYONE_DATABASE_NAME`. Those credentials are mounted only in the
+preparation pod.
+The workflow requires both FiftyOne selection parameters together and validates
+complete input before writing release state. Use `source-mode=publish-only` for
+an already-prepared release, including recovery of staging or ready releases.
+The draft state is an internal SQL implementation detail: operators neither
+create nor select it in Argo. A release that has already left draft cannot be
+re-prepared; publish-only retries verify its existing content. The template
+does not assign splits or run migrations.
+
+`nachet-dataset-release-smoke` explicitly selects publish-only mode and creates
+four tiny PNGs with separate train,
 validation and test membership, a reviewed negative image, two non-contiguous
 category IDs and three classification crops. It tests exact export-path matching,
 provenance, decimal boxes, category mapping, crop pixels, and saved splits. It
@@ -574,7 +596,13 @@ argo submit --namespace argo-workflows \
   --from workflowtemplate/nachet-dataset-release \
   --parameter dataset-name=reviewed-seeds \
   --parameter dataset-version=v1 \
-  --parameter container=training-datasets
+  --parameter container=training-datasets \
+  --parameter fiftyone-dataset-name=collection-01-review \
+  --parameter label-set-name=boxes_combined \
+  --parameter author=reviewer \
+  --parameter conversion-revision="$CODE_REVISION" \
+  --parameter 'conversion-settings={"mode":"RGB"}' \
+  --parameter generate-crops=true
 
 argo submit --namespace argo-workflows \
   --from workflowtemplate/nachet-dataset-release-smoke \
@@ -587,6 +615,8 @@ report and cleanup pod after publication. Stopping a run allows its exit
 handler to run; terminating it skips exit handlers. If cleanup cannot complete,
 use the **same image, Secret environment, and workflow UUID** to retry. If
 the original run used a dedicated bucket, pass the same `--container` value.
+For an existing prepared release, add `--parameter source-mode=publish-only`
+instead of the FiftyOne and creation metadata parameters.
 
 ```bash
 python /opt/workflows/scripts/dataset_release_smoke.py \

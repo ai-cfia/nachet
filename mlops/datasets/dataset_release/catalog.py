@@ -109,6 +109,25 @@ class ReleaseCatalog:
         except IntegrityError as error:
             raise ReleaseConflict("Release name/version already exists") from error
 
+    async def _ensure_draft(self, value: ReleaseDefinition) -> None:
+        """Create a draft or reuse it only when the complete definition matches."""
+        try:
+            await self.create(value)
+        except ReleaseConflict as error:
+            async with self.sessions() as session:
+                row = await self.row(session, value.name, value.version)
+                if row.status != "draft" or not row.database_backed:
+                    raise ReleaseConflict(
+                        "Release is not a draft; retry publication without "
+                        "FiftyOne inputs or use a new version"
+                    ) from error
+                if definition(row).model_dump(mode="json") != value.model_dump(
+                    mode="json"
+                ):
+                    raise ReleaseConflict(
+                        "Existing draft metadata differs from the requested metadata"
+                    ) from error
+
     async def metadata(self, name: str, version: str) -> ReleaseDefinition:
         """Read catalog metadata, rejecting legacy releases whose metadata is in blobs."""
         async with self.sessions() as session:

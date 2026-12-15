@@ -85,6 +85,19 @@ def register_fiftyone(name: str, labels: Path, server_media_root: str) -> None:
             total=image_count,
         ):
             record = records[sample.coco_id]
+            width, height = record.get("width"), record.get("height")
+            if (
+                not isinstance(width, int)
+                or isinstance(width, bool)
+                or width < 1
+                or not isinstance(height, int)
+                or isinstance(height, bool)
+                or height < 1
+            ):
+                raise ValueError(
+                    f"COCO image {record['file_name']} needs positive width and height"
+                )
+            sample["metadata"] = fo.ImageMetadata(width=width, height=height)
             sources = record["sources"]
             sample["sources"] = sources
             sample["source_species"] = sources[0].get("species") if sources else None

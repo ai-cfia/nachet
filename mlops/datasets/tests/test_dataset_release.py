@@ -11,7 +11,7 @@ from copy import deepcopy
 from datetime import UTC, date, datetime
 from io import BytesIO, StringIO
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 import pytest
@@ -661,6 +661,106 @@ async def test_database_workflow_generates_documents_without_saved_json(release_
 
 
 @pytest.mark.asyncio
+async def test_create_preserves_duplicate_conflict_behavior(release_env):
+    controller, storage, _ = release_env
+    spec = specification(storage, crops=False)
+    metadata = ReleaseDefinition.model_validate(spec.model_dump(exclude={"coco"}))
+
+    created = await controller.create_release(metadata)
+    assert created.status == "draft"
+    with pytest.raises(ReleaseConflict, match="already exists"):
+        await controller.create_release(metadata)
+
+
+@pytest.mark.asyncio
+async def test_preparation_rejects_staging_release(release_env, monkeypatch):
+    controller, storage, _ = release_env
+    spec = specification(storage, crops=False)
+    metadata = ReleaseDefinition.model_validate(spec.model_dump(exclude={"coco"}))
+    await controller.create_release(metadata)
+    await controller.catalog.prepare(metadata.name, metadata.version, spec.coco)
+
+    with patch.object(controller, "_validate", side_effect=OSError("interrupted")):
+        with pytest.raises(OSError, match="interrupted"):
+            await controller.publish_release(metadata.name, metadata.version)
+    monkeypatch.setattr(
+        "dataset_release.fiftyone_export.export_fiftyone_collection",
+        AsyncMock(return_value=(spec.coco, [])),
+    )
+    with pytest.raises(ReleaseConflict, match="not a draft"):
+        await controller.prepare_fiftyone_release(
+            metadata, dataset_name="seeds", label_field="boxes_verified"
+        )
+
+
+def test_prepare_cli_accepts_workflow_creation_metadata():
+    args = cli.parse_args(
+        [
+            "--container",
+            "datasets",
+            "prepare",
+            "reviewed-seeds",
+            "v1",
+            "--fiftyone-dataset-name",
+            "review-dataset",
+            "--label-field",
+            "boxes_verified",
+            "--author",
+            "reviewer",
+            "--conversion-revision",
+            "converter-v1",
+            "--settings-json",
+            '{"color":"RGB","depth":16}',
+            "--generate-crops",
+            "false",
+        ]
+    )
+
+    assert args.fiftyone_dataset_name == "review-dataset"
+    assert args.label_field == "boxes_verified"
+    assert args.settings_json == '{"color":"RGB","depth":16}'
+    assert args.generate_crops is False
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [
+        ("--fiftyone-dataset-name", " "),
+        ("--label-field", "\t"),
+        ("--author", " "),
+        ("--conversion-revision", "\n"),
+    ],
+)
+def test_prepare_cli_rejects_blank_required_metadata(option, value, capsys):
+    args = [
+        "--container",
+        "datasets",
+        "prepare",
+        "reviewed-seeds",
+        "v1",
+        "--fiftyone-dataset-name",
+        "review-dataset",
+        "--label-field",
+        "boxes_verified",
+        "--author",
+        "reviewer",
+        "--conversion-revision",
+        "png-v1",
+        "--settings-json",
+        "{}",
+        "--generate-crops",
+        "false",
+    ]
+    index = args.index(option)
+    args[index + 1] = value
+
+    with pytest.raises(SystemExit):
+        cli.parse_args(args)
+
+    assert "must be non-empty" in capsys.readouterr().err
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("target", ["conversion", "membership", "labels", "crop"])
 async def test_generated_manifest_detects_database_changes(release_env, target):
     controller, storage, sessions = release_env
@@ -772,6 +872,55 @@ async def test_cli_creates_entities_and_exports_without_blob_credentials(
     )
     with pytest.raises(FileExistsError):
         await cli.run_dataset_release_command(args)
+
+
+@pytest.mark.asyncio
+async def test_cli_prepares_release_from_json_conversion_settings(
+    release_env, monkeypatch
+):
+    _, storage, sessions = release_env
+    monkeypatch.setenv("DATASET_DATABASE_URL", str(sessions.kw["bind"].url))
+    spec = specification(storage, crops=False)
+    prepare = AsyncMock(return_value=spec)
+    monkeypatch.setattr(DatasetController, "prepare_fiftyone_release", prepare)
+    args = cli.parse_args(
+        [
+            "--container",
+            "datasets",
+            "prepare",
+            "reviewed-seeds",
+            "v1",
+            "--fiftyone-dataset-name",
+            "review-dataset",
+            "--label-field",
+            "boxes_verified",
+            "--author",
+            "reviewer",
+            "--conversion-revision",
+            "png-converter-abc123",
+            "--settings-json",
+            '{"mode":"RGB"}',
+            "--generate-crops",
+            "false",
+        ]
+    )
+
+    result = await cli.run_dataset_release_command(args)
+
+    assert result == {
+        "name": "reviewed-seeds",
+        "version": "v1",
+        "status": "prepared",
+        "images": 3,
+        "annotations": 3,
+    }
+    metadata = prepare.await_args.args[0]
+    assert metadata.conversion.settings == {"mode": "RGB"}
+    assert metadata.generate_crops is False
+    assert prepare.await_args.kwargs == {
+        "dataset_name": "review-dataset",
+        "label_field": "boxes_verified",
+    }
 
 
 @pytest.mark.asyncio

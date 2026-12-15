@@ -16,13 +16,38 @@ spec:
         value: ghcr.io/ai-cfia/nachet-dataset-release:main
         description: Dataset release image; use a digest to pin the runtime.
       - name: dataset-name
-        description: Existing release with reviewed labels and explicit split membership.
+        description: Release name; separate from the FiftyOne dataset name.
       - name: dataset-version
       - name: container
         description: Existing dataset bucket/container containing prepared PNGs.
       - name: credentials-secret
         value: nachet-dataset-release
         description: Secret containing DATASET_DATABASE_URL and storage settings.
+      - name: source-mode
+        value: fiftyone
+        enum: [fiftyone, publish-only]
+        description: Prepare from FiftyOne by default, or publish an existing prepared release.
+      - name: fiftyone-dataset-name
+        value: ""
+        description: FiftyOne dataset to export; required in fiftyone mode.
+      - name: label-set-name
+        value: ""
+        description: FiftyOne Detections field; required in fiftyone mode.
+      - name: fiftyone-credentials-secret
+        value: nachet-preparation-cold-s3
+        description: Secret containing FIFTYONE_DATABASE_URI and optional database name.
+      - name: author
+        value: ""
+        description: Release author; required when exporting from FiftyOne.
+      - name: conversion-revision
+        value: ""
+        description: PNG preparation revision; required when exporting from FiftyOne.
+      - name: conversion-settings
+        value: "{}"
+        description: PNG conversion settings as a JSON object.
+      - name: generate-crops
+        value: "false"
+        description: Generate classifier crops; false creates a detector-only release.
   securityContext:
     runAsNonRoot: true
     runAsUser: 10001
@@ -41,7 +66,50 @@ spec:
           - name: dataset-version
           - name: container
           - name: credentials-secret
+          - name: source-mode
+            default: fiftyone
+          - name: fiftyone-dataset-name
+            default: ""
+          - name: label-set-name
+            default: ""
+          - name: fiftyone-credentials-secret
+            default: nachet-preparation-cold-s3
+          - name: author
+            default: ""
+          - name: conversion-revision
+            default: ""
+          - name: conversion-settings
+            default: "{}"
+          - name: generate-crops
+            default: "false"
       steps:
+        - - name: prepare-release
+            template: prepare-release
+            when: "{{inputs.parameters.source-mode}} == fiftyone"
+            arguments:
+              parameters:
+                - name: dataset-name
+                  value: "{{inputs.parameters.dataset-name}}"
+                - name: dataset-version
+                  value: "{{inputs.parameters.dataset-version}}"
+                - name: container
+                  value: "{{inputs.parameters.container}}"
+                - name: credentials-secret
+                  value: "{{inputs.parameters.credentials-secret}}"
+                - name: fiftyone-dataset-name
+                  value: "{{inputs.parameters.fiftyone-dataset-name}}"
+                - name: label-set-name
+                  value: "{{inputs.parameters.label-set-name}}"
+                - name: fiftyone-credentials-secret
+                  value: "{{inputs.parameters.fiftyone-credentials-secret}}"
+                - name: author
+                  value: "{{inputs.parameters.author}}"
+                - name: conversion-revision
+                  value: "{{inputs.parameters.conversion-revision}}"
+                - name: conversion-settings
+                  value: "{{inputs.parameters.conversion-settings}}"
+                - name: generate-crops
+                  value: "{{inputs.parameters.generate-crops}}"
         - - name: publish
             template: publish
             arguments:
@@ -80,6 +148,72 @@ spec:
           - name: dataset-reference
             valueFrom:
               parameter: "{{steps.publish.outputs.parameters.dataset-reference}}"
+
+    - name: prepare-release
+      activeDeadlineSeconds: 1800
+      inputs:
+        parameters:
+          - name: dataset-name
+          - name: dataset-version
+          - name: container
+          - name: credentials-secret
+          - name: fiftyone-dataset-name
+          - name: label-set-name
+          - name: fiftyone-credentials-secret
+          - name: author
+          - name: conversion-revision
+          - name: conversion-settings
+          - name: generate-crops
+      container:
+        image: "{{workflow.parameters.image}}"
+        imagePullPolicy: Always
+        command: [python, -m, dataset_release]
+        args:
+          - --container
+          - "{{inputs.parameters.container}}"
+          - prepare
+          - "{{inputs.parameters.dataset-name}}"
+          - "{{inputs.parameters.dataset-version}}"
+          - --fiftyone-dataset-name
+          - "{{inputs.parameters.fiftyone-dataset-name}}"
+          - --label-field
+          - "{{inputs.parameters.label-set-name}}"
+          - --author
+          - "{{inputs.parameters.author}}"
+          - --conversion-revision
+          - "{{inputs.parameters.conversion-revision}}"
+          - --settings-json
+          - "{{inputs.parameters.conversion-settings}}"
+          - --generate-crops
+          - "{{inputs.parameters.generate-crops}}"
+        envFrom:
+          - secretRef:
+              name: "{{inputs.parameters.credentials-secret}}"
+        env:
+          - name: FIFTYONE_DATABASE_URI
+            valueFrom:
+              secretKeyRef:
+                name: "{{inputs.parameters.fiftyone-credentials-secret}}"
+                key: FIFTYONE_DATABASE_URI
+          - name: FIFTYONE_DATABASE_NAME
+            valueFrom:
+              secretKeyRef:
+                name: "{{inputs.parameters.fiftyone-credentials-secret}}"
+                key: FIFTYONE_DATABASE_NAME
+                optional: true
+          - name: FIFTYONE_DO_NOT_TRACK
+            value: "true"
+        resources:
+          requests: {cpu: 500m, memory: 2Gi}
+          limits: {cpu: "2", memory: 4Gi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
 
     - name: publish
       activeDeadlineSeconds: 600

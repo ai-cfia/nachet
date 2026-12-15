@@ -404,6 +404,9 @@ unknown. It records the original species separately from reviewed box labels.
 `object_key` keeps the PNG key, and `image_sha256` copies its hash from the
 COCO image record. Each input image must include this field; the import does
 not read image bytes to recalculate it. Raw-file hashes stay in `sources`.
+The imported sample's saved FiftyOne image metadata keeps the COCO width and
+height; the dataset-release workflow uses these dimensions and `image_sha256`
+without mounting annotation-server media in the export pod.
 `dataset.info` keeps the COCO `info` block.
 Images imported from an older prepared index without `prelabel_status` get
 `unannotated`. An explicit `null` is kept as an empty status.
@@ -413,6 +416,15 @@ An import uses a temporary `preparation-import-*` name and renames the dataset
 only after success. A caught failure deletes that temporary dataset. A killed
 process can leave it behind, but a retry uses a new temporary name. Remove a
 leftover only after confirming its job has stopped; keep review datasets.
+
+To create and publish a release from this review dataset, submit
+`nachet-dataset-release` with `fiftyone-dataset-name` set to the persistent
+dataset name and `label-set-name` set to the reviewed `boxes_YYYYMMDD` field.
+Use `author`, `conversion-revision`, and a JSON `conversion-settings` value to
+record the PNG preparation metadata. The workflow exports only detections
+tagged `verified`; assign explicit splits before submission. Use
+`source-mode=publish-only` for retries of an already-prepared or published
+release; draft creation is internal to FiftyOne preparation.
 
 ## Post-registration dataset curation
 

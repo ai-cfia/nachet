@@ -130,8 +130,7 @@ def export_collection(
     Return memberships in COCO image order with the provenance retained by
     remapping, ready for database preparation.
     """
-    # FiftyOne belongs to the annotation environment, not the publisher's
-    # dependency graph. Offline remapping and publishing never import it.
+    # Offline remapping and publishing never import FiftyOne.
     import fiftyone as fo
 
     if collection.get_field(label_field, embedded_doc_type=fo.Detections) is None:
@@ -142,9 +141,27 @@ def export_collection(
             label_field, fo.ViewField("tags").contains([tag]), only_matches=True
         )
     memberships = []
+    image_dimensions = {}
     annotation_count = 0
     for sample in collection.iter_samples():
         filepath = sample.filepath
+        metadata = getattr(sample, "metadata", None)
+        width = getattr(metadata, "width", None)
+        height = getattr(metadata, "height", None)
+        if (
+            not isinstance(width, int)
+            or isinstance(width, bool)
+            or width < 1
+            or not isinstance(height, int)
+            or isinstance(height, bool)
+            or height < 1
+        ):
+            raise ValueError(
+                f"FiftyOne sample {sample.id} needs saved image metadata "
+                "with positive width and height; media files are not assumed "
+                "to be mounted in the export job"
+            )
+        image_dimensions[path_identity(filepath)] = (width, height)
         detections = sample_field(sample, label_field)
         if detections is None:
             raise ValueError(
@@ -180,6 +197,15 @@ def export_collection(
             extra_attrs=True,
         )
         coco = json.loads(labels.read_text(encoding="utf-8"))
+    for image in coco.get("images", []):
+        dimensions = image_dimensions.get(path_identity(image["file_name"]))
+        if dimensions is None or dimensions != (
+            image.get("width"),
+            image.get("height"),
+        ):
+            raise ValueError(
+                "COCO export dimensions differ from saved FiftyOne image metadata"
+            )
     if len(coco.get("annotations", [])) != annotation_count:
         raise ValueError(
             "COCO export did not retain every reviewed detection; check the "
@@ -240,29 +266,27 @@ async def prepare(args: argparse.Namespace, controller) -> ReleaseSpec:
     """
     if args.output_dir and args.output_dir.exists():
         raise ValueError("Output folder already exists; choose a new folder")
+    if args.dataset:
+        _require_fiftyone_database_uri()
     # Fail before connecting to FiftyOne when the draft has not been registered.
     await controller.catalog.metadata(args.name, args.version)
     if args.dataset:
-        import fiftyone as fo
-
-        collection = fo.load_dataset(args.dataset)
-        if args.view:
-            collection = collection.load_saved_view(args.view)
-        coco, members = await asyncio.to_thread(
-            export_collection,
-            collection,
+        spec = await prepare_fiftyone_collection(
+            controller,
+            args.name,
+            args.version,
+            args.dataset,
             args.label_field,
+            view=args.view,
             label_tag=args.label_tag,
             sha256_field=args.sha256_field,
             split_field=args.split_field,
             sources_field=args.sources_field,
         )
-        await controller.catalog.prepare(args.name, args.version, coco, members)
     else:
-        await controller.prepare_coco(
+        spec = await controller.prepare_coco(
             args.name, args.version, json.loads(args.coco.read_text(encoding="utf-8"))
         )
-    spec = await controller.catalog.spec(args.name, args.version)
     if args.output_dir:
         args.output_dir.mkdir(parents=True)
         for document, filename in (
@@ -273,6 +297,72 @@ async def prepare(args: argparse.Namespace, controller) -> ReleaseSpec:
                 await controller.export_json(args.name, args.version, document)
             )
     return spec
+
+
+async def prepare_fiftyone_collection(
+    controller,
+    name: str,
+    version: str,
+    dataset_name: str,
+    label_field: str,
+    *,
+    view: str | None = None,
+    label_tag: str | None = None,
+    sha256_field: str = "sha256",
+    split_field: str = "split",
+    sources_field: str = "sources",
+) -> ReleaseSpec:
+    """Export a FiftyOne collection and atomically prepare an existing draft."""
+    coco, members = await export_fiftyone_collection(
+        dataset_name,
+        label_field,
+        view=view,
+        label_tag=label_tag,
+        sha256_field=sha256_field,
+        split_field=split_field,
+        sources_field=sources_field,
+    )
+    await controller.catalog.prepare(name, version, coco, members)
+    return await controller.catalog.spec(name, version)
+
+
+async def export_fiftyone_collection(
+    dataset_name: str,
+    label_field: str,
+    *,
+    view: str | None = None,
+    label_tag: str | None = None,
+    sha256_field: str = "sha256",
+    split_field: str = "split",
+    sources_field: str = "sources",
+) -> tuple[ReviewedCoco, list[ImageMembership]]:
+    """Load and validate reviewed labels without mutating release state."""
+    _require_fiftyone_database_uri()
+    import fiftyone as fo
+
+    collection = fo.load_dataset(dataset_name)
+    if view:
+        collection = collection.load_saved_view(view)
+    coco, members = await asyncio.to_thread(
+        export_collection,
+        collection,
+        label_field,
+        label_tag=label_tag,
+        sha256_field=sha256_field,
+        split_field=split_field,
+        sources_field=sources_field,
+    )
+    return coco, members
+
+
+def _require_fiftyone_database_uri() -> None:
+    """Refuse an implicit local FiftyOne database and disable telemetry."""
+    if not os.environ.get("FIFTYONE_DATABASE_URI", "").strip():
+        raise ValueError(
+            "FIFTYONE_DATABASE_URI is required; refusing FiftyOne's implicit "
+            "local database"
+        )
+    os.environ.setdefault("FIFTYONE_DO_NOT_TRACK", "true")
 
 
 async def execute(args):
@@ -306,7 +396,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             "installed, or use --coco with database membership"
         ) from error
     except (OSError, ValueError, KeyError, TypeError) as error:
-        raise SystemExit(f"COCO preparation failed: {error}") from None
+        message = str(error)
+        uri = os.environ.get("FIFTYONE_DATABASE_URI", "")
+        if uri:
+            message = message.replace(uri, "[redacted]")
+        raise SystemExit(f"COCO preparation failed: {message}") from None
     except Exception as error:
         raise SystemExit(f"COCO preparation failed: {type(error).__name__}") from None
     print(
