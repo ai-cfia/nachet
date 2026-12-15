@@ -239,6 +239,7 @@ def fiftyone_stub(monkeypatch, handoff):
 
     collection.export.side_effect = export
     fo.load_dataset = Mock(return_value=collection)
+    monkeypatch.setattr(fiftyone_export, "fo", fo)
     return fo, collection
 
 

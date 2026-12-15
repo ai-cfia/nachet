@@ -14,6 +14,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+import fiftyone as fo
+
 from .contract import (
     ImageMembership,
     ReleaseSpec,
@@ -131,8 +133,6 @@ def export_collection(
     remapping, ready for database preparation.
     """
     # Offline remapping and publishing never import FiftyOne.
-    import fiftyone as fo
-
     if collection.get_field(label_field, embedded_doc_type=fo.Detections) is None:
         raise ValueError("The reviewed label field must contain FiftyOne Detections")
     if label_tag is not None:
@@ -338,7 +338,6 @@ async def export_fiftyone_collection(
 ) -> tuple[ReviewedCoco, list[ImageMembership]]:
     """Load and validate reviewed labels without mutating release state."""
     _require_fiftyone_database_uri()
-    import fiftyone as fo
 
     collection = fo.load_dataset(dataset_name)
     if view:
