@@ -123,13 +123,10 @@ class DatasetController:
         self.container = container
         self.catalog = ReleaseCatalog(sessions, container)
 
-    async def create_release(
-        self, metadata: ReleaseDefinition, *, reuse_matching_draft: bool = False
-    ) -> ReleaseRegistration:
-        """Register a draft or opt in to reusing the same draft on retry."""
-        return await self.catalog.create(
-            metadata, reuse_matching_draft=reuse_matching_draft
-        )
+    async def create_release(self, metadata: ReleaseDefinition) -> ReleaseRegistration:
+        """Register draft metadata in the catalog and return its release identity."""
+        await self.catalog.create(metadata)
+        return await self.get_release_registration(metadata.name, metadata.version)
 
     async def prepare_coco(self, name: str, version: str, coco: dict) -> ReleaseSpec:
         """Join offline labels to membership entities, then store reviewed labels."""

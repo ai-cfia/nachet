@@ -9,7 +9,6 @@ import os
 from collections.abc import Sequence
 from pathlib import Path
 
-from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from .contract import ConversionRecipe, ImageMembership, ReleaseDefinition, Source
@@ -34,25 +33,16 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     create.add_argument("version")
     create.add_argument("--author", required=True)
     create.add_argument("--conversion-revision", required=True)
-    conversion = create.add_mutually_exclusive_group()
-    conversion.add_argument(
+    create.add_argument(
         "--setting",
         action="append",
         default=[],
         help="PNG conversion setting KEY=VALUE (JSON or plain text)",
     )
-    conversion.add_argument(
-        "--conversion-settings", help="PNG conversion settings as a JSON object"
-    )
     create.add_argument("--description")
     create.add_argument("--dataset-cutoff-date")
     create.add_argument("--previous-version")
     create.add_argument("--generate-crops", action="store_true")
-    create.add_argument(
-        "--reuse-matching-draft",
-        action="store_true",
-        help="Reuse a database draft with the same container and creation metadata",
-    )
     member = actions.add_parser(
         "add-image", help="Add an offline export's image membership to a draft"
     )
@@ -87,52 +77,6 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _draft_definition(args: argparse.Namespace) -> ReleaseDefinition:
-    """Validate creation metadata from the CLI without echoing input values."""
-    settings: dict[str, object] = {}
-    if args.conversion_settings is not None:
-        try:
-            parsed = json.loads(args.conversion_settings)
-        except json.JSONDecodeError:
-            raise ConfigurationError(
-                "--conversion-settings must be a JSON object"
-            ) from None
-        if not isinstance(parsed, dict):
-            raise ConfigurationError("--conversion-settings must be a JSON object")
-        settings = parsed
-    else:
-        for setting in args.setting:
-            key, separator, value = setting.partition("=")
-            if not separator or not key or key in settings:
-                raise ConfigurationError("Each --setting must have a unique KEY=VALUE")
-            try:
-                settings[key] = json.loads(value)
-            except json.JSONDecodeError:
-                settings[key] = value
-    try:
-        return ReleaseDefinition(
-            name=args.name,
-            version=args.version,
-            author=args.author,
-            conversion=ConversionRecipe(
-                code_revision=args.conversion_revision,
-                settings=settings,
-            ),
-            description=args.description,
-            dataset_cutoff_date=args.dataset_cutoff_date,
-            previous_version=args.previous_version,
-            generate_crops=args.generate_crops,
-        )
-    except ValidationError as error:
-        fields = ", ".join(
-            ".".join(map(str, item["loc"])) or "conversion settings"
-            for item in error.errors(include_input=False)
-        )
-        raise ConfigurationError(
-            f"Invalid draft creation metadata ({fields})"
-        ) from None
-
-
 async def run_dataset_release_command(args: argparse.Namespace) -> dict | list:
     """Run the selected release command and return its JSON-compatible result.
 
@@ -153,8 +97,31 @@ async def run_dataset_release_command(args: argparse.Namespace) -> dict | list:
             storage, async_sessionmaker(engine), args.container
         )
         if args.action == "create":
+            conversion_settings = {}
+            for setting in args.setting:
+                key, separator, value = setting.partition("=")
+                if not separator or not key or key in conversion_settings:
+                    raise ConfigurationError(
+                        "Each --setting must have a unique KEY=VALUE"
+                    )
+                try:
+                    conversion_settings[key] = json.loads(value)
+                except json.JSONDecodeError:
+                    conversion_settings[key] = value
             registration = await controller.create_release(
-                _draft_definition(args), reuse_matching_draft=args.reuse_matching_draft
+                ReleaseDefinition(
+                    name=args.name,
+                    version=args.version,
+                    author=args.author,
+                    conversion=ConversionRecipe(
+                        code_revision=args.conversion_revision,
+                        settings=conversion_settings,
+                    ),
+                    description=args.description,
+                    dataset_cutoff_date=args.dataset_cutoff_date,
+                    previous_version=args.previous_version,
+                    generate_crops=args.generate_crops,
+                )
             )
             return {
                 "name": registration.name,
