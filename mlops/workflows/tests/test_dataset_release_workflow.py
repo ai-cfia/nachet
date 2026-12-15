@@ -122,7 +122,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
             item for item in self.release["templates"] if item["name"] == "release"
         )
         inputs = {item["name"]: item for item in release["inputs"]["parameters"]}
-        self.assertTrue(set(parameters) <= set(inputs))
+        self.assertLessEqual(set(parameters), set(inputs))
         for name in set(inputs) - set(parameters):
             self.assertIn("default", inputs[name])
         self.assertEqual(

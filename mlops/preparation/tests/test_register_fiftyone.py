@@ -35,7 +35,7 @@ def test_registration_carries_per_source_and_prelabel_provenance(
         dataset_exists=lambda name: False,
         Dataset=lambda **kwargs: dataset,
         StringField=object(),
-        ImageMetadata=lambda **kwargs: SimpleNamespace(**kwargs),
+        ImageMetadata=SimpleNamespace,
         types=SimpleNamespace(COCODetectionDataset=object()),
     )
     monkeypatch.setitem(sys.modules, "fiftyone", fo)
