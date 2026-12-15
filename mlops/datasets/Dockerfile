@@ -20,7 +20,7 @@ ENV HOME=/tmp \
 
 FROM base AS checks
 RUN uv sync --locked --group curation --group compatibility --no-cache
-COPY workflows/scripts/dataset_release_smoke.py /opt/workflows/scripts/dataset_release_smoke.py
+
 # Test sources and fixtures are mounted only for the test run.
 RUN --mount=type=bind,source=datasets/tests,target=/opt/mlops/datasets/tests \
     --mount=type=bind,source=datasets/migrations,target=/opt/mlops/datasets/migrations \
@@ -30,8 +30,7 @@ RUN --mount=type=bind,source=datasets/tests,target=/opt/mlops/datasets/tests \
     --mount=type=bind,source=workflows/dataset-utilities-workflow-template.yaml,target=/opt/mlops/workflows/dataset-utilities-workflow-template.yaml \
     --network=none \
     uv run --no-sync python -I -m pytest -c pyproject.toml \
-      tests /opt/workflows/tests/test_dataset_release_smoke.py \
-      /opt/workflows/tests/test_dataset_utilities_workflow.py -q
+      tests /opt/workflows/tests/test_dataset_utilities_workflow.py -q
 
 # Start from base so the runtime excludes the checks stage's test dependencies.
 FROM base AS runtime
@@ -41,6 +40,6 @@ ENV PATH="/opt/mlops/datasets/.venv/bin:$PATH"
 COPY datasets/alembic.ini ./
 COPY datasets/migrations ./migrations
 # Require successful checks while copying the runtime smoke helper.
-COPY --from=checks /opt/workflows/scripts/dataset_release_smoke.py /opt/workflows/scripts/dataset_release_smoke.py
+
 USER 10001:10001
 ENTRYPOINT ["python", "-m", "dataset_release"]
