@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from dataset_release import cli
 from dataset_release.contract import (
+    ConversionRecipe,
     DatasetDescription,
     ReleaseDefinition,
     ReleaseMetadata,
@@ -39,6 +40,7 @@ from dataset_release.contract import (
     canonical_json,
     sha256,
 )
+from dataset_release.errors import ConfigurationError
 from dataset_release.fiftyone_export import ImageMembership, remap_coco
 from dataset_release.providers import create_dataset_blob_storage_client
 from dataset_release.providers import s3 as s3_client
@@ -772,6 +774,212 @@ async def test_cli_creates_entities_and_exports_without_blob_credentials(
     )
     with pytest.raises(FileExistsError):
         await cli.run_dataset_release_command(args)
+
+
+def draft_create_args(
+    *,
+    container: str = "datasets",
+    name: str = "reviewed-seeds",
+    version: str = "v1",
+    author: str = "reviewer",
+    revision: str = "png-v1",
+    settings: str = '{"mode":"RGB","options":{"strip":true,"level":6}}',
+) -> list[str]:
+    """Return a draft creation command that uses the JSON settings option."""
+    return [
+        "--container",
+        container,
+        "create",
+        name,
+        version,
+        "--author",
+        author,
+        "--conversion-revision",
+        revision,
+        "--conversion-settings",
+        settings,
+        "--reuse-matching-draft",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_cli_reuses_a_prepared_draft_without_changing_it(
+    release_env, monkeypatch
+):
+    controller, storage, sessions = release_env
+    monkeypatch.setenv("DATASET_DATABASE_URL", str(sessions.kw["bind"].url))
+    first = await cli.run_dataset_release_command(cli.parse_args(draft_create_args()))
+    assert first == {"name": "reviewed-seeds", "version": "v1", "status": "draft"}
+    name, version = first["name"], first["version"]
+    metadata = await controller.catalog.metadata(name, version)
+    assert metadata.generate_crops is False
+    assert metadata.conversion.settings == {
+        "mode": "RGB",
+        "options": {"strip": True, "level": 6},
+    }
+
+    await controller.catalog.prepare(name, version, specification(storage).coco)
+    registration = await controller.get_release_registration(name, version)
+    spec = await controller.catalog.spec(name, version)
+    members = await controller.catalog.memberships(name, version)
+    reordered = '{"options":{"level":6,"strip":true},"mode":"RGB"}'
+    retry = cli.parse_args(draft_create_args(settings=reordered))
+    assert await cli.run_dataset_release_command(retry) == first
+    assert await controller.get_release_registration(name, version) == registration
+    assert await controller.catalog.spec(name, version) == spec
+    assert await controller.catalog.memberships(name, version) == members
+
+    argv = draft_create_args()
+    argv.remove("--reuse-matching-draft")
+    ordinary_create = cli.parse_args(argv)
+    with pytest.raises(ReleaseConflict, match="Release name/version already exists"):
+        await cli.run_dataset_release_command(ordinary_create)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("name", "../release"),
+        ("version", "version with spaces"),
+        ("author", "  "),
+        ("revision", "  "),
+        ("settings", "{"),
+        ("settings", "[]"),
+        ("settings", "null"),
+        ("settings", '{"compression":NaN}'),
+        ("container", ""),
+        ("container", "invalid/container"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_cli_rejects_invalid_creation_inputs_without_inserting(
+    release_env, monkeypatch, field, value
+):
+    _, _, sessions = release_env
+    monkeypatch.setenv("DATASET_DATABASE_URL", str(sessions.kw["bind"].url))
+    argv = draft_create_args(**{field: value})
+    with pytest.raises(ConfigurationError):
+        await cli.run_dataset_release_command(cli.parse_args(argv))
+    async with sessions() as session:
+        assert (
+            await session.scalar(select(func.count()).select_from(DatasetRelease)) == 0
+        )
+
+
+@pytest.mark.parametrize(
+    "extra_args", [["--generate-crops=false"], ["--setting", "mode=RGB"]]
+)
+def test_cli_rejects_invalid_creation_flag_combinations(extra_args):
+    with pytest.raises(SystemExit) as error:
+        cli.parse_args([*draft_create_args(), *extra_args])
+    assert error.value.code == 2
+
+
+@pytest.fixture
+def draft_metadata() -> ReleaseDefinition:
+    return ReleaseDefinition(
+        name="reviewed-seeds",
+        version="v1",
+        author="reviewer",
+        conversion=ConversionRecipe(code_revision="png-v1", settings={"strip": True}),
+    )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"author": "another reviewer"},
+        {"description": "a new description"},
+        {"dataset_cutoff_date": date(2026, 10, 23)},
+        {"previous_version": "v0"},
+        {"generate_crops": True},
+        {
+            "conversion": ConversionRecipe(
+                code_revision="png-v2", settings={"strip": True}
+            )
+        },
+        {"conversion": ConversionRecipe(code_revision="png-v1", settings={"strip": 1})},
+    ],
+)
+@pytest.mark.asyncio
+async def test_draft_reuse_rejects_metadata_changes(
+    release_env, draft_metadata, changes
+):
+    controller, _, _ = release_env
+    original = await controller.create_release(draft_metadata)
+    changed = draft_metadata.model_copy(update=changes)
+    with pytest.raises(ReleaseConflict, match="metadata differs.*choose a new version"):
+        await controller.create_release(changed, reuse_matching_draft=True)
+    assert (
+        await controller.catalog.metadata(original.name, original.version)
+        == draft_metadata
+    )
+    assert (
+        await controller.get_release_registration(original.name, original.version)
+        == original
+    )
+
+
+@pytest.mark.asyncio
+async def test_draft_reuse_rejects_a_different_container(release_env, draft_metadata):
+    controller, _, sessions = release_env
+    original = await controller.create_release(draft_metadata)
+    other = DatasetController(None, sessions, "other-datasets")
+    with pytest.raises(
+        ReleaseConflict, match="different container.*choose a new version"
+    ):
+        await other.create_release(draft_metadata, reuse_matching_draft=True)
+    assert (
+        await controller.get_release_registration(original.name, original.version)
+        == original
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "database_backed", "message"),
+    [
+        ("staging", True, "already staging.*publish-only.*choose a new version"),
+        ("ready", True, "already ready.*publish-only.*choose a new version"),
+        ("draft", False, "database-backed draft.*Choose a new version"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_draft_reuse_rejects_ineligible_releases(
+    release_env, draft_metadata, status, database_backed, message
+):
+    controller, _, sessions = release_env
+    created = await controller.create_release(draft_metadata)
+    async with sessions.begin() as session:
+        row = await session.get(DatasetRelease, created.id)
+        assert row is not None
+        row.status = status
+        row.database_backed = database_backed
+        if status != "draft":
+            row.request_sha256 = "a" * 64
+        if status == "ready":
+            row.manifest_sha256 = "b" * 64
+    original = await controller.get_release_registration(created.name, created.version)
+    with pytest.raises(ReleaseConflict, match=message):
+        await controller.create_release(draft_metadata, reuse_matching_draft=True)
+    assert (
+        await controller.get_release_registration(created.name, created.version)
+        == original
+    )
+
+
+@pytest.mark.asyncio
+async def test_concurrent_creates_reuse_one_draft(release_env, draft_metadata):
+    controller, _, sessions = release_env
+    first, second = await asyncio.gather(
+        controller.create_release(draft_metadata, reuse_matching_draft=True),
+        controller.create_release(draft_metadata, reuse_matching_draft=True),
+    )
+    assert first == second
+    assert first.status == "draft"
+    async with sessions() as session:
+        assert (
+            await session.scalar(select(func.count()).select_from(DatasetRelease)) == 1
+        )
 
 
 @pytest.mark.asyncio

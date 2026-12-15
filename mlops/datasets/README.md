@@ -138,12 +138,19 @@ uv run python -m dataset_release --container training-datasets \
   --description "Reviewed seed images" --dataset-cutoff-date 2026-11-02
 ```
 
-`--setting KEY=VALUE` accepts a JSON value or plain text. Record the actual
-revision/settings used to prepare the PNGs. Optional `--previous-version` records
-a prior-version reference. `--generate-crops` enables classification crops at
-publication; detection-only is the default. Creation reserves a unique name and
-version with status `draft`. There is no metadata JSON input or template to keep
-in sync.
+`--setting KEY=VALUE` accepts a JSON value or plain text. Use
+`--conversion-settings '{"format":"PNG","mode":"RGB"}'` to pass the settings
+as one JSON object. Record the actual revision and settings used to prepare the
+PNGs. Optional `--previous-version` records a prior-version reference.
+`--generate-crops` enables classification crops at publication. Detection-only
+is the default.
+
+Creation reserves a unique name and version with status `draft`. Use
+`--reuse-matching-draft` to retry creation after a failed export. The command
+returns the existing database-backed draft when its container and creation
+metadata match, preserving any saved labels and image membership. To recover a
+release already in `staging` or `ready`, use publish-only mode. To change frozen
+inputs, choose a new release version.
 
 Each release needs explicit `train`, `validation` or `test` membership before
 export. Curators can assign it in the FiftyOne dataset-utilities workflow before
