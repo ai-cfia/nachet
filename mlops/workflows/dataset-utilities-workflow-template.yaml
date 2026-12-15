@@ -12,6 +12,9 @@ spec:
   serviceAccountName: argo-workflow
   arguments:
     parameters:
+      - name: curation-image
+        description: Shared dataset runtime image. Use a digest to pin it.
+        value: ghcr.io/ai-cfia/nachet-dataset-release:main
       - name: dataset-name
         description: FiftyOne dataset containing the label sets and sample metadata.
       - name: merge-enabled
@@ -35,9 +38,6 @@ spec:
       - name: randomization-seed
         value: "31337"
         description: Nonempty string seed for reproducible per-species sample ordering.
-      - name: curation-image
-        description: Shared dataset runtime image. Use a digest to pin it.
-        value: ghcr.io/ai-cfia/nachet-dataset-release:main
   synchronization:
     mutexes:
       - name: nachet-label-set-merge
