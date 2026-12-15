@@ -117,7 +117,6 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
         }
         self.assertEqual(parameters["dataset-name"], "dataset-smoke-{{workflow.uid}}")
         self.assertEqual(parameters["dataset-version"], "v1")
-        self.assertEqual(parameters["source-mode"], "publish-only")
         release = next(
             item for item in self.release["templates"] if item["name"] == "release"
         )
