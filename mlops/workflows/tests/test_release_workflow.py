@@ -16,12 +16,11 @@ import mlflow
 import torch
 import yaml
 from mlflow import MlflowClient
+from mlops.export import ModelRelease
+from mlops.export.tests.test_export_model import save_tiny_detector, save_tiny_swin
 from nachet_utility.checkpoints import REQUIRED_CHECKPOINT_FILES
 from PIL import Image
 from transformers import RTDetrImageProcessor, ViTImageProcessor
-
-from mlops.export import ModelRelease
-from mlops.export.tests.test_export_model import save_tiny_detector, save_tiny_swin
 
 MLOPS = Path(__file__).resolve().parents[2]
 
