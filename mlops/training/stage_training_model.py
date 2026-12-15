@@ -55,7 +55,7 @@ def training_model_directory(
 ) -> Iterator[Path]:
     """Use a self-contained checkpoint or fall back to the S3 base model."""
     if checkpoint is not None and dry_run:
-        from checkpoints import checkpoint_is_complete
+        from nachet_utility.checkpoints import checkpoint_is_complete
 
         # A dry run can plan an archived checkpoint without restoring it.
         if not checkpoint_is_complete(checkpoint):

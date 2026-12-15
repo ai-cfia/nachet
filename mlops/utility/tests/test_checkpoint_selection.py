@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT = Path(__file__).parents[2] / "checkpoints.py"
+SCRIPT = Path(sys.executable).with_name("nachet-checkpoints")
 
 
 class CheckpointSelectionTest(unittest.TestCase):
@@ -35,7 +35,6 @@ class CheckpointSelectionTest(unittest.TestCase):
 
     def command(self, operation: str, *arguments: str) -> list[str]:
         return [
-            sys.executable,
             str(SCRIPT),
             "--runs-root",
             str(self.runs),
@@ -54,8 +53,11 @@ class CheckpointSelectionTest(unittest.TestCase):
 
         result = subprocess.run(
             self.command(
-                "list", "--output", str(output),
-                "--optional-output", str(optional_output),
+                "list",
+                "--output",
+                str(output),
+                "--optional-output",
+                str(optional_output),
             ),
             check=False,
             capture_output=True,
@@ -122,12 +124,17 @@ class CheckpointSelectionTest(unittest.TestCase):
                 result = subprocess.run(
                     self.command(
                         "validate-selection",
-                        "--checkpoint-options", json.dumps({"enum": names}),
-                        "--selected-checkpoint", *names[:count],
+                        "--checkpoint-options",
+                        json.dumps({"enum": names}),
+                        "--selected-checkpoint",
+                        *names[:count],
                         *(["none"] * (3 - count)),
-                        "--output", str(output),
+                        "--output",
+                        str(output),
                     ),
-                    capture_output=True, text=True, check=False,
+                    capture_output=True,
+                    text=True,
+                    check=False,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(output.read_text()), names[:count])
@@ -145,12 +152,17 @@ class CheckpointSelectionTest(unittest.TestCase):
                 output = self.root / "invalid-selection"
                 result = subprocess.run(
                     self.command(
-                        "validate-selection", "--checkpoint-options",
+                        "validate-selection",
+                        "--checkpoint-options",
                         '{"enum":["checkpoint-3","checkpoint-20"]}',
-                        "--selected-checkpoint", *choices,
-                        "--output", str(output),
+                        "--selected-checkpoint",
+                        *choices,
+                        "--output",
+                        str(output),
                     ),
-                    capture_output=True, text=True, check=False,
+                    capture_output=True,
+                    text=True,
+                    check=False,
                 )
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(output.exists())
@@ -168,12 +180,17 @@ class CheckpointSelectionTest(unittest.TestCase):
                 output = self.root / f"selection-{case_number}"
                 result = subprocess.run(
                     self.command(
-                        "validate-selection", "--checkpoint-options",
+                        "validate-selection",
+                        "--checkpoint-options",
                         json.dumps({"enum": names}),
-                        "--selected-checkpoint", *choices,
-                        "--output", str(output),
+                        "--selected-checkpoint",
+                        *choices,
+                        "--output",
+                        str(output),
                     ),
-                    capture_output=True, text=True, check=False,
+                    capture_output=True,
+                    text=True,
+                    check=False,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(output.read_text()), expected)
@@ -198,12 +215,17 @@ class CheckpointSelectionTest(unittest.TestCase):
                 output = self.root / f"invalid-selection-{case_number}"
                 result = subprocess.run(
                     self.command(
-                        "validate-selection", "--checkpoint-options",
+                        "validate-selection",
+                        "--checkpoint-options",
                         json.dumps({"enum": names}),
-                        "--selected-checkpoint", *choices,
-                        "--output", str(output),
+                        "--selected-checkpoint",
+                        *choices,
+                        "--output",
+                        str(output),
                     ),
-                    capture_output=True, text=True, check=False,
+                    capture_output=True,
+                    text=True,
+                    check=False,
                 )
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(output.exists())

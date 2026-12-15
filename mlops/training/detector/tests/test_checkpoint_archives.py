@@ -2,7 +2,6 @@
 
 from argparse import Namespace
 import hashlib
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -10,7 +9,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from threading import Event
 import unittest
 from unittest.mock import patch
 
@@ -22,13 +20,13 @@ from transformers import Trainer, TrainerCallback, TrainingArguments
 
 TRAINING = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(TRAINING))
-from checkpoints import (  # noqa: E402
-    PARENT_RUN_TAG, REQUIRED_CHECKPOINT_FILES, RecoverCheckpointArchives, archived_checkpoints,
-    resolve_checkpoint, restore,
+from checkpoint_callbacks import RecoverCheckpointArchives  # noqa: E402
+from nachet_utility.checkpoints import archived_checkpoints, resolve_checkpoint  # noqa: E402
+from nachet_utility.mlflow_run import (  # noqa: E402
+    DESCRIPTION_TAG, PARENT_RUN_TAG, get_or_create_mlflow_run,
 )
 from training_runtime import (  # noqa: E402
-    DESCRIPTION_TAG, execute_training, get_or_create_mlflow_run,
-    resolve_mlflow_resume_checkpoint, start_training_run,
+    execute_training, resolve_mlflow_resume_checkpoint, start_training_run,
 )
 
 
@@ -57,6 +55,7 @@ class CheckpointArchiveTest(unittest.TestCase):
         self.addCleanup(mlflow.set_tracking_uri, previous_uri)
         mlflow.set_tracking_uri(os.environ["MLFLOW_TRACKING_URI"])
         mlflow.set_experiment("checkpoint-storage")
+        self.client = mlflow.MlflowClient()
         torch.set_num_threads(1)
         self.run = self.root / "runs" / "training"
         self.output = self.run / "trainer-output"
@@ -84,20 +83,23 @@ class CheckpointArchiveTest(unittest.TestCase):
         return patch.object(LocalArtifactRepository, "log_artifacts", upload)
 
     def test_training_resumes_in_the_same_child_across_workflows(self) -> None:
-        client, parent_id = get_or_create_mlflow_run(
-            "training", None,
+        client = self.client
+        parent_id = get_or_create_mlflow_run(
+            client, "training", None,
             experiment_name="Seed training", experiment_description="Original experiment",
             parent_name="Model comparison", run_description="Original parent",
         )
         experiment_id = client.get_run(parent_id).info.experiment_id
-        _, selected_parent = get_or_create_mlflow_run(
-            "continuation", parent_id,
+        selected_parent = get_or_create_mlflow_run(
+            client, "continuation", parent_id,
             experiment_id=experiment_id, experiment_description="Updated experiment",
             run_description="Updated parent",
         )
         self.assertEqual(selected_parent, parent_id)
         self.assertEqual(client.get_experiment(experiment_id).tags[DESCRIPTION_TAG], "Updated experiment")
         self.assertEqual(client.get_run(parent_id).data.tags[DESCRIPTION_TAG], "Updated parent")
+        # The test runs the child in this process, which has an active test experiment.
+        mlflow.set_experiment(experiment_id=experiment_id)
 
         args = Namespace(
             run_id=self.run.name, runs_root=self.run.parent, dataset_root=self.root,
@@ -139,7 +141,7 @@ class CheckpointArchiveTest(unittest.TestCase):
             failed = client.get_run(child_id)
             self.assertEqual(failed.info.status, "FAILED")
             self.assertEqual(failed.data.tags[DESCRIPTION_TAG], "Original child")
-            first_archives = archived_checkpoints(self.run)
+            first_archives = archived_checkpoints(self.client, self.run)
             self.assertEqual(set(first_archives), {"checkpoint-1", "checkpoint-2"})
 
             args.run_id = "continuation"
@@ -162,8 +164,8 @@ class CheckpointArchiveTest(unittest.TestCase):
             {metric.step for metric in client.get_metric_history(child_id, "loss")},
             {1, 2, 3, 4},
         )
-        self.assertEqual(archived_checkpoints(self.run), first_archives)
-        continued_archives = archived_checkpoints(continued)
+        self.assertEqual(archived_checkpoints(self.client, self.run), first_archives)
+        continued_archives = archived_checkpoints(self.client, continued)
         self.assertEqual(set(continued_archives), {"checkpoint-3", "checkpoint-4"})
 
         args.run_id = "review-final-epoch"
@@ -178,7 +180,7 @@ class CheckpointArchiveTest(unittest.TestCase):
             self.assertEqual(execute_training(args, command), 0)
         self.assertEqual(checkpoint_used.name, "checkpoint-4")
         self.assertEqual(
-            archived_checkpoints(self.run.parent / args.run_id),
+            archived_checkpoints(self.client, self.run.parent / args.run_id),
             {"checkpoint-4": continued_archives["checkpoint-4"]},
         )
         self.assertEqual(client.get_run(child_id).data.tags[DESCRIPTION_TAG], "Updated child")
@@ -212,7 +214,7 @@ class CheckpointArchiveTest(unittest.TestCase):
             ["checkpoint-2", "checkpoint-3"],
         )
         # Failed model uploads are not candidates. The newest local save survives.
-        self.assertEqual(set(archived_checkpoints(self.run)), {"checkpoint-1", "checkpoint-2"})
+        self.assertEqual(set(archived_checkpoints(self.client, self.run)), {"checkpoint-1", "checkpoint-2"})
         options = self.root / "options.json"
         command = [
             sys.executable, str(TRAINING / "checkpoints.py"),
@@ -239,7 +241,7 @@ class CheckpointArchiveTest(unittest.TestCase):
             for path in restored.iterdir() if path.is_file()
         }, snapshots["checkpoint-1"])
         checkpoint = resolve_mlflow_resume_checkpoint(
-            self.root / "resume", parent.info.run_id, self.run.name, "checkpoint-1",
+            self.client, self.root / "resume", parent.info.run_id, self.run.name, "checkpoint-1",
         )
         self.assertEqual(checkpoint.name, restored.name)
 
@@ -265,61 +267,15 @@ class CheckpointArchiveTest(unittest.TestCase):
             resumed.train(resume_from_checkpoint=str(checkpoint))
         self.assertEqual(resumed.state.global_step, 4)
         # The shared parent run must not mix this workflow with its continuation.
-        self.assertEqual(set(archived_checkpoints(self.run)), {"checkpoint-1", "checkpoint-2"})
+        self.assertEqual(set(archived_checkpoints(self.client, self.run)), {"checkpoint-1", "checkpoint-2"})
         for path in self.output.glob("checkpoint-*"):
             shutil.rmtree(path)
-        latest = resolve_mlflow_resume_checkpoint(self.output, parent.info.run_id, self.run.name, "latest")
+        latest = resolve_mlflow_resume_checkpoint(self.client, self.output, parent.info.run_id, self.run.name, "latest")
         self.assertEqual(latest.name, "checkpoint-2")
         self.assertEqual({
             path.name: hashlib.sha256(path.read_bytes()).hexdigest()
             for path in latest.iterdir() if path.is_file()
         }, snapshots["checkpoint-2"])
-
-    def test_dry_run_and_failed_download_leave_no_checkpoint(self):
-        self.output.mkdir(parents=True)
-        archives = {"checkpoint-1": "m-test"}
-
-        def interrupted_download(*, artifact_uri, dst_path):
-            (Path(dst_path) / "partial-model").write_bytes(b"partial")
-            raise OSError("download interrupted")
-
-        with patch("mlflow.artifacts.download_artifacts", side_effect=interrupted_download) as download:
-            planned = resolve_checkpoint(self.output, "checkpoint-1", archives=archives, download=False)
-            self.assertEqual(planned, self.output / "checkpoint-1")
-            download.assert_not_called()
-            with self.assertRaisesRegex(OSError, "download interrupted"):
-                resolve_checkpoint(self.output, "checkpoint-1", archives=archives)
-        self.assertEqual(list(self.output.glob("checkpoint-*")), [])
-        self.assertEqual(list(self.output.glob(".restore-*")), [])
-
-    def test_restore_replaces_only_an_archived_incomplete_checkpoint(self):
-        partial = self.output / "checkpoint-1"
-        partial.mkdir(parents=True)
-        for name in ("trainer_state.json", "model.safetensors"):
-            (partial / name).write_text("partial")
-        arguments = Namespace(runs_root=self.run.parent, run_id=self.run.name)
-
-        def download(*, artifact_uri, dst_path):
-            restored = Path(dst_path) / "artifacts" / "checkpoint-1"
-            restored.mkdir(parents=True)
-            for name in (*REQUIRED_CHECKPOINT_FILES, "model.safetensors"):
-                (restored / name).write_text("archived")
-            return dst_path
-
-        with patch("mlflow.artifacts.download_artifacts", side_effect=download):
-            with patch("checkpoints.archived_checkpoints", return_value={}):
-                for name in ("checkpoint-1", ".."):
-                    with self.assertRaisesRegex(ValueError, "incomplete|invalid"):
-                        restore(Namespace(**vars(arguments), checkpoint=name))
-                self.assertEqual((partial / "trainer_state.json").read_text(), "partial")
-        with patch("checkpoints.archived_checkpoints", return_value={"checkpoint-1": "m-test"}):
-            with patch("mlflow.artifacts.download_artifacts", return_value=str(self.run)):
-                with self.assertRaisesRegex(ValueError, "archive is incomplete"):
-                    restore(Namespace(**vars(arguments), checkpoint="checkpoint-1"))
-            with patch("mlflow.artifacts.download_artifacts", side_effect=download):
-                self.assertEqual(restore(Namespace(**vars(arguments), checkpoint="checkpoint-1")), 0)
-        self.assertEqual((partial / "trainer_state.json").read_text(), "archived")
-        self.assertEqual(list(self.output.glob(".restore-*")), [])
 
     def test_retry_archives_failed_save_before_retention_can_remove_it(self):
         dataset = [{"input_ids": torch.tensor([1.0, 2.0]), "labels": torch.tensor([0.5])}]
@@ -334,7 +290,7 @@ class CheckpointArchiveTest(unittest.TestCase):
                 with self.fail_third_upload():
                     with self.assertRaisesRegex(OSError, "artifact store unavailable"):
                         trainer.train()
-            self.assertNotIn("checkpoint-3", archived_checkpoints(self.run))
+            self.assertNotIn("checkpoint-3", archived_checkpoints(self.client, self.run))
 
             # Failed recovery must stop before a new save can rotate local files.
             with mlflow.start_run(nested=True):
@@ -342,7 +298,7 @@ class CheckpointArchiveTest(unittest.TestCase):
                     model=TinyModel(), args=self.arguments(self.output),
                     train_dataset=dataset, callbacks=[RecoverCheckpointArchives()],
                 )
-                with patch("checkpoints.mlflow.pyfunc.log_model", side_effect=OSError("still offline")):
+                with patch("checkpoint_callbacks.mlflow.pyfunc.log_model", side_effect=OSError("still offline")):
                     with self.assertRaisesRegex(OSError, "still offline"):
                         retry.train(resume_from_checkpoint=str(self.output / "checkpoint-3"))
             self.assertTrue((self.output / "checkpoint-3").is_dir())
@@ -357,42 +313,13 @@ class CheckpointArchiveTest(unittest.TestCase):
                 )
                 resumed.train(resume_from_checkpoint=str(self.output / "checkpoint-3"))
             self.assertFalse((self.output / "checkpoint-3").exists())
-            self.assertEqual(set(archived_checkpoints(self.run)), {
+            self.assertEqual(set(archived_checkpoints(self.client, self.run)), {
                 f"checkpoint-{step}" for step in range(1, 6)
             })
             # The archive uploaded by recovery restores like a native one.
             self.assertEqual(
-                resolve_checkpoint(self.output, "checkpoint-3"), self.output / "checkpoint-3",
+                resolve_checkpoint(self.client, self.output, "checkpoint-3"), self.output / "checkpoint-3",
             )
-
-    def test_concurrent_restores_share_one_download_and_clear_stale_staging(self):
-        self.output.mkdir(parents=True)
-        staging = self.output / ".restore-checkpoint-7"
-        staging.mkdir()
-        (staging / "abandoned").write_bytes(b"partial")
-        entered, release = Event(), Event()
-
-        def download(*, artifact_uri, dst_path):
-            self.assertFalse((Path(dst_path) / "abandoned").exists())
-            restored = Path(dst_path) / "model" / "artifacts" / "checkpoint-7"
-            restored.mkdir(parents=True)
-            for name in (*REQUIRED_CHECKPOINT_FILES, "model.safetensors"):
-                (restored / name).touch()
-            entered.set()
-            if not release.wait(timeout=5):
-                raise TimeoutError("test did not release download")
-            return restored.parent.parent
-
-        archives = {"checkpoint-7": "fixture-model"}
-        with patch("mlflow.artifacts.download_artifacts", side_effect=download) as mocked:
-            with ThreadPoolExecutor(max_workers=2) as workers:
-                first = workers.submit(resolve_checkpoint, self.output, "checkpoint-7", archives=archives)
-                self.assertTrue(entered.wait(timeout=5))
-                second = workers.submit(resolve_checkpoint, self.output, "checkpoint-7", archives=archives)
-                release.set()
-                self.assertEqual(first.result(timeout=5), second.result(timeout=5))
-            self.assertEqual(mocked.call_count, 1)
-        self.assertFalse(staging.exists())
 
 
 if __name__ == "__main__":

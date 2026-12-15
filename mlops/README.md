@@ -120,12 +120,21 @@ file. Each checkpoint restore has one lock owner, downloads
 into staging and publishes the complete folder with an atomic rename. A retry
 clears staging left by a killed owner before downloading again.
 
-To stage one checkpoint from MLflow with the trainer runtime:
+Install the shared commands with `uv sync --locked --project mlops/utility`.
+Use `nachet-mlflow-run` to initialize a parent run and `nachet-checkpoints` to
+list, validate, or restore checkpoints. Set `MLFLOW_TRACKING_URI` to the
+training run's tracking server before working with archived checkpoints.
+
+To stage one checkpoint from MLflow, run the installed command.
 
 ```bash
-python -m checkpoints --mlflow-run-id <parent-run-id> --run-id <training-workflow> \
+uv run --project mlops/utility nachet-checkpoints \
+  --mlflow-run-id <parent-run-id> --run-id <training-workflow> \
   stage --checkpoint checkpoint-<step> --destination /tmp/checkpoint-<step>
 ```
+
+Trainer images also expose these commands as `python -m mlflow_run` and
+`python -m checkpoints` for existing workflows.
 
 Saving stays enabled because training needs model weights, optimizer,
 scheduler and RNG state to resume. RAM-backed storage would lose its contents

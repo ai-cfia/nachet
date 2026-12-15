@@ -59,22 +59,23 @@ class RunTrainingTest(unittest.TestCase):
         with (
             patch.dict(os.environ, {"MLFLOW_PUBLIC_URL": "https://mlflow.test"}),
             patch("training_runtime.validate_runtime"),
-            patch("training_runtime.get_or_create_mlflow_run", return_value=(client, "parent")),
+            patch("training_runtime.mlflow.MlflowClient", return_value=client),
+            patch("training_runtime.get_or_create_mlflow_run", return_value="parent"),
             patch("training_runtime.archived_checkpoints_for_run") as archives,
             patch("training_runtime.resolve_checkpoint") as restore,
             patch("training_runtime.run_and_tee", return_value=0),
         ):
-            archives.side_effect = lambda _parent, workflow: {
+            archives.side_effect = lambda _client, _parent, workflow, **_: {
                 "test-run": {"checkpoint-60": "m-current"},
                 "source": {"checkpoint-40": "m-source"},
             }[workflow]
-            restore.side_effect = lambda directory, name, **_: directory / name
+            restore.side_effect = lambda _client, directory, name, **_: directory / name
             self.assertEqual(execute_training(args, command), 0)
-            archives.assert_called_once_with("parent", "test-run")
+            archives.assert_called_once_with(client, "parent", "test-run", child_run_id=None)
             self.assertEqual(command.call_args.args[1].name, "checkpoint-60")
 
             archives.reset_mock()
-            archives.side_effect = lambda _parent, workflow: {
+            archives.side_effect = lambda _client, _parent, workflow, **_: {
                 "test-run": {},
                 "source": {"checkpoint-40": "m-source", "checkpoint-50": "m-other"},
             }[workflow]
@@ -99,10 +100,8 @@ class RunTrainingTest(unittest.TestCase):
                 with (
                     patch.dict(os.environ, {"MLFLOW_PUBLIC_URL": "https://mlflow.test"}),
                     patch("training_runtime.validate_runtime") as validate,
-                    patch(
-                        "training_runtime.get_or_create_mlflow_run",
-                        return_value=(client, "parent"),
-                    ),
+                    patch("training_runtime.mlflow.MlflowClient", return_value=client),
+                    patch("training_runtime.get_or_create_mlflow_run", return_value="parent"),
                     patch("training_runtime.archived_checkpoints_for_run", return_value={}),
                     patch("training_runtime.run_and_tee") as launch,
                 ):
@@ -124,10 +123,8 @@ class RunTrainingTest(unittest.TestCase):
         with (
             patch.dict(os.environ, {"MLFLOW_PUBLIC_URL": "https://mlflow.test"}),
             patch("training_runtime.validate_runtime"),
-            patch(
-                "training_runtime.get_or_create_mlflow_run",
-                return_value=(client, "parent"),
-            ),
+            patch("training_runtime.mlflow.MlflowClient", return_value=client),
+            patch("training_runtime.get_or_create_mlflow_run", return_value="parent"),
             patch("training_runtime.archived_checkpoints_for_run", return_value={}),
         ):
             with self.assertRaisesRegex(FileNotFoundError, "no checkpoints are archived"):
@@ -153,7 +150,8 @@ class RunTrainingTest(unittest.TestCase):
                 with (
                     patch.dict(os.environ, {"MLFLOW_PUBLIC_URL": "https://mlflow.test"}),
                     patch("training_runtime.validate_runtime"),
-                    patch("training_runtime.get_or_create_mlflow_run", return_value=(client, "parent")),
+                    patch("training_runtime.mlflow.MlflowClient", return_value=client),
+                    patch("training_runtime.get_or_create_mlflow_run", return_value="parent"),
                     patch("training_runtime.archived_checkpoints_for_run") as archives,
                 ):
                     args = self.remote_args()
@@ -292,6 +290,7 @@ from types import SimpleNamespace
 
 class _Experiment:
     experiment_id = "fake-experiment-id"
+    lifecycle_stage = "active"
 
 class _Run:
     def __init__(self, run_id, tags=None):
@@ -307,10 +306,10 @@ class _Run:
 class _EmptyRunPage(list):
     token = None
 
-def set_experiment(_name):
-    return _Experiment()
-
 class MlflowClient:
+    def get_experiment_by_name(self, _name):
+        return _Experiment()
+
     def create_run(self, _experiment_id, tags=None):
         run_id = "fake-child-id" if "mlflow.parentRunId" in tags else "fake-run-id"
         return _Run(run_id, tags)
@@ -437,12 +436,13 @@ class MlflowClient:
         with (
             patch.dict(os.environ, {"MLFLOW_PUBLIC_URL": "https://mlflow.test"}),
             patch("training_runtime.validate_runtime"),
-            patch("training_runtime.get_or_create_mlflow_run", return_value=(client, "new")) as create,
+            patch("training_runtime.mlflow.MlflowClient", return_value=client),
+            patch("training_runtime.get_or_create_mlflow_run", return_value="new") as create,
             patch("training_runtime.archived_checkpoints_for_run") as archives,
             patch("training_runtime.run_and_tee", return_value=0) as launch,
         ):
             self.assertEqual(execute_training(args, command), 0)
-        create.assert_called_once_with(args.run_id, None)
+        create.assert_called_once_with(client, args.run_id, None, child_run_id=None)
         archives.assert_not_called()
         launch.assert_called_once()
         output, checkpoint = command.call_args.args
