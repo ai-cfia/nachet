@@ -58,7 +58,7 @@ jobs:
         with:
           version: "0.11.24"
       - name: Install locked dependencies
-        run: uv sync --locked --group curation --group compatibility
+        run: uv sync --locked
       - name: Check Python
         run: |
           uv run --no-sync ruff check dataset_release migrations tests \

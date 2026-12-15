@@ -30,10 +30,9 @@ install wheels must also supply the matching standalone `nachet-blob` wheel.
 The dataset project explicitly declares the Azure Core, boto3, botocore, and
 Loguru dependencies used by its provider extensions.
 
-Run `uv sync --locked --group curation --group compatibility` and
-`uv run --no-sync python -I -m pytest` from this directory. The test suite
-imports the curation and Hugging Face Datasets dependencies at module scope;
-only the curation group is installed in the shared runtime. The provider
+Run `uv sync --locked` and `uv run --no-sync python -I -m pytest` from this
+directory. FiftyOne is a runtime dependency for curation and is also installed
+by consumers of the dataset wheel. Hugging Face Datasets is test-only. The provider
 publication/readback tests construct both S3 and Azure adapters through
 `BlobStorageAdapter.from_environment()`, using deterministic SDK transports.
 CI additionally builds and installs both wheels in a separate environment,
@@ -41,8 +40,7 @@ checks dependency compatibility, and runs `tests/check_install.py` to verify
 provider inheritance and the CLI without backend or legacy imports. These local
 checks do not contact live storage services.
 
-The `curation` dependency group installs FiftyOne for curation commands and
-tests. Set `DATASET_TEST_MONGO_URI` to a disposable MongoDB instance to run the
+Set `DATASET_TEST_MONGO_URI` to a disposable MongoDB instance to run the
 FiftyOne integration tests; without it, those tests skip.
 
 ## Database entities and files
@@ -472,7 +470,7 @@ contract; it does not change that external trainer or automatically wire MLflow.
 From `mlops/datasets/`:
 
 ```bash
-uv run --locked --group curation --group compatibility python -I -m pytest
+uv run --locked python -I -m pytest
 ```
 
 Provider tests run separately from `mlops/blob/` with `uv run pytest`.
@@ -481,7 +479,7 @@ The dataset CI job also runs when the sibling blob project changes.
 
 Set `NACHET_MODEL_CCDS` to the local `nachet-model-ccds` checkout to enable the
 compatibility test against its actual `nachetmodel/coco_to_hf_dataset.py`.
-The `compatibility` dependency group installs Hugging Face Datasets for the
+The `dev` dependency group installs Hugging Face Datasets for the
 compatibility test. It is not needed by the release publisher.
 That test compares labels, decimal boxes and decoded pixels in all three saved
 splits. Without the variable, only that external compatibility test is skipped.

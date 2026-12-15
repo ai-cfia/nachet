@@ -19,7 +19,7 @@ ENV HOME=/tmp \
     PYTHONUNBUFFERED=1
 
 FROM base AS checks
-RUN uv sync --locked --group curation --group compatibility --no-cache
+RUN uv sync --locked --no-cache
 
 # Test sources and fixtures are mounted only for the test run.
 RUN --mount=type=bind,source=datasets/tests,target=/opt/mlops/datasets/tests \
@@ -34,7 +34,7 @@ RUN --mount=type=bind,source=datasets/tests,target=/opt/mlops/datasets/tests \
 
 # Start from base so the runtime excludes the checks stage's test dependencies.
 FROM base AS runtime
-RUN uv sync --locked --no-dev --group curation --no-cache
+RUN uv sync --locked --no-dev --no-cache
 ENV PATH="/opt/mlops/datasets/.venv/bin:$PATH"
 # The smoke workflow upgrades its temporary PostgreSQL schema at runtime.
 COPY datasets/alembic.ini ./

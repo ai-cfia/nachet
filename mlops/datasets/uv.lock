@@ -1545,6 +1545,7 @@ dependencies = [
     { name = "azure-core" },
     { name = "boto3" },
     { name = "botocore" },
+    { name = "fiftyone" },
     { name = "loguru" },
     { name = "nachet-blob" },
     { name = "numpy" },
@@ -1557,13 +1558,8 @@ dependencies = [
 ]
 
 [package.dev-dependencies]
-compatibility = [
-    { name = "datasets" },
-]
-curation = [
-    { name = "fiftyone" },
-]
 dev = [
+    { name = "datasets" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pyyaml" },
@@ -1577,6 +1573,7 @@ requires-dist = [
     { name = "azure-core", specifier = ">=1.30,<2" },
     { name = "boto3", specifier = ">=1.40.55,<2" },
     { name = "botocore", specifier = ">=1.40.55,<2" },
+    { name = "fiftyone", specifier = "==1.22.1" },
     { name = "loguru", specifier = ">=0.7.3,<1" },
     { name = "nachet-blob", editable = "../blob" },
     { name = "numpy", specifier = ">=1.26,<3" },
@@ -1589,9 +1586,8 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-compatibility = [{ name = "datasets", specifier = "==4.4.1" }]
-curation = [{ name = "fiftyone", specifier = "==1.22.1" }]
 dev = [
+    { name = "datasets", specifier = "==4.4.1" },
     { name = "pytest", specifier = ">=8.4,<10" },
     { name = "pytest-asyncio", specifier = ">=1,<2" },
     { name = "pyyaml", specifier = ">=6,<7" },
