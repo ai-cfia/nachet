@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 from argparse import ArgumentParser
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from io import BytesIO
 from typing import TYPE_CHECKING, Literal
@@ -167,8 +168,35 @@ def load_training_release(
     return dataset, reader
 
 
-def stream_media(reader: ReleasedDataset, transform):
-    """Decode one batch of verified PNGs before applying the existing transform."""
+@contextmanager
+def released_validation(kind: TrainingKind, pin: dict):
+    """Keep the pinned reader open while the evaluator reads selected PNGs."""
+    from datasets import ClassLabel, Dataset
+
+    reader = asyncio.run(_open_release(ReleaseInput(**pin), verify_media=False))
+    try:
+        rows = list(_split_rows(reader, kind, "validation"))
+        if not rows:
+            raise ValueError(f"No Validation samples for {kind} in this release")
+        categories = reader.categories
+        if kind == "classifier":
+            # A subset may omit species. Only expose classes present in the selection.
+            ids = sorted({row["label"] for row in rows})
+            categories = {i: reader.categories[key] for i, key in enumerate(ids)}
+            remap = {key: i for i, key in enumerate(ids)}
+            for row in rows:
+                row["label"] = remap[row["label"]]
+        data = Dataset.from_list(rows)
+        if kind == "classifier":
+            data = data.cast_column("label", ClassLabel(names=list(categories.values())))
+        data.set_transform(stream_media(reader))
+        yield data, categories
+    finally:
+        reader.controller.storage.close()
+
+
+def stream_media(reader: ReleasedDataset, transform=None):
+    """Decode one batch of verified PNGs and apply an optional transform."""
     from PIL import Image
 
     async def decode(keys):
@@ -181,7 +209,7 @@ def stream_media(reader: ReleasedDataset, transform):
 
     def transform_batch(batch):
         batch["image"] = asyncio.run(decode(batch["image"]))
-        return transform(batch)
+        return batch if transform is None else transform(batch)
 
     return transform_batch
 
