@@ -414,30 +414,11 @@ only after success. A caught failure deletes that temporary dataset. A killed
 process can leave it behind, but a retry uses a new temporary name. Remove a
 leftover only after confirming its job has stopped; keep review datasets.
 
-## Merge reviewed label sets
+## Post-registration dataset curation
 
-Use the `nachet-label-set-merge` workflow to combine named detection fields on
-one ungrouped FiftyOne dataset. The workflow copies detections tagged
-`verified` into a new field. On each sample it skips a box if its intersection
-over union (IoU) with a kept box from an earlier field exceeds 95%. Matching
-uses the box coordinates regardless of class. Exactly 95% overlap keeps both
-boxes. Samples with no verified detections have no value in the new field.
-
-```bash
-argo submit -n argo-workflows --from workflowtemplate/nachet-label-set-merge \
-  -p dataset-name=collection-01-review \
-  -p 'source-label-sets=["boxes_20261119","boxes_sam3"]' \
-  -p combined-label-set=boxes_combined
-```
-
-Use a new top-level field name. The workflow refuses to overwrite an existing
-field. It uses the preparation registration image and the same FiftyOne
-database configuration as registration. A killed job can leave a temporary
-`label_merge_*` field. A retry uses its own temporary field.
-
-To export the result with
-`nachet-dataset-release`, pass `--label-field boxes_combined --label-tag verified`
-to the [FiftyOne exporter](../datasets/README.md).
+Label merging and split assignment operate on an already-registered FiftyOne
+dataset, so they are documented with the
+[dataset curation workflow](../datasets/README.md#curate-imported-fiftyone-datasets).
 
 ## Runtime images
 

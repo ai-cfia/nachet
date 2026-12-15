@@ -13,6 +13,7 @@ dependencies = [
     "azure-core>=1.30,<2",
     "boto3>=1.40.55,<2",
     "botocore>=1.40.55,<2",
+    "fiftyone==1.22.1",
     "loguru>=0.7.3,<1",
     "nachet-blob==0.1.1",
     "numpy>=1.26,<3",
@@ -28,8 +29,13 @@ dependencies = [
 nachet-dataset-release = "dataset_release.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8.4,<10", "pytest-asyncio>=1,<2", "ruff>=0.13,<1"]
-compatibility = ["datasets==4.4.1"]
+dev = [
+    "datasets==4.4.1",
+    "pytest>=8.4,<10",
+    "pytest-asyncio>=1,<2",
+    "pyyaml>=6,<7",
+    "ruff>=0.13,<1",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["dataset_release", "utility"]
@@ -39,7 +45,7 @@ nachet-blob = { path = "../blob", editable = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["..", "../.."]
+pythonpath = [".", "..", "../.."]
 asyncio_mode = "strict"
 
 [tool.ruff]

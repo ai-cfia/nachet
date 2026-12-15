@@ -7,6 +7,8 @@
 !datasets/alembic.ini
 !datasets/dataset_release/
 !datasets/dataset_release/**
+!datasets/dataset_curation/
+!datasets/dataset_curation/**
 !datasets/utility/
 !datasets/utility/**
 !datasets/migrations/
@@ -14,10 +16,12 @@
 !datasets/tests/
 !datasets/tests/**
 !workflows/
+!workflows/dataset-utilities-workflow-template.yaml
 !workflows/scripts/
 !workflows/scripts/dataset_release_smoke.py
 !workflows/tests/
 !workflows/tests/test_dataset_release_smoke.py
+!workflows/tests/test_dataset_utilities_workflow.py
 **/.venv/
 **/__pycache__/
 **/*.py[cod]

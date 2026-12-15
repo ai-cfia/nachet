@@ -11,22 +11,26 @@ RUN apt-get update \
 COPY blob /opt/mlops/blob
 COPY datasets/pyproject.toml datasets/uv.lock ./
 COPY datasets/dataset_release ./dataset_release
+COPY datasets/dataset_curation ./dataset_curation
 COPY datasets/utility ./utility
-COPY workflows/scripts/dataset_release_smoke.py /opt/workflows/scripts/dataset_release_smoke.py
 ENV HOME=/tmp \
+    FIFTYONE_DO_NOT_TRACK=true \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 FROM base AS checks
 RUN uv sync --locked --no-cache
-# Test sources are temporary bind mounts, not files stored in image layers.
+
+# Test sources and fixtures are mounted only for the test run.
 RUN --mount=type=bind,source=datasets/tests,target=/opt/mlops/datasets/tests \
     --mount=type=bind,source=datasets/migrations,target=/opt/mlops/datasets/migrations \
     --mount=type=bind,source=datasets/alembic.ini,target=/opt/mlops/datasets/alembic.ini \
     --mount=type=bind,source=workflows/tests,target=/opt/workflows/tests \
+    --mount=type=bind,source=workflows/dataset-utilities-workflow-template.yaml,target=/opt/workflows/dataset-utilities-workflow-template.yaml \
+    --mount=type=bind,source=workflows/dataset-utilities-workflow-template.yaml,target=/opt/mlops/workflows/dataset-utilities-workflow-template.yaml \
     --network=none \
     uv run --no-sync python -I -m pytest -c pyproject.toml \
-      tests /opt/workflows/tests/test_dataset_release_smoke.py -q
+      tests /opt/workflows/tests/test_dataset_utilities_workflow.py -q
 
 # Start from base so the runtime excludes the checks stage's test dependencies.
 FROM base AS runtime
@@ -36,6 +40,6 @@ ENV PATH="/opt/mlops/datasets/.venv/bin:$PATH"
 COPY datasets/alembic.ini ./
 COPY datasets/migrations ./migrations
 # Require successful checks while copying the runtime smoke helper.
-COPY --from=checks /opt/workflows/scripts/dataset_release_smoke.py /opt/workflows/scripts/dataset_release_smoke.py
+
 USER 10001:10001
 ENTRYPOINT ["python", "-m", "dataset_release"]

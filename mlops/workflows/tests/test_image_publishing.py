@@ -89,6 +89,10 @@ class ImagePublishingTest(unittest.TestCase):
             preparation["strategy"]["matrix"]["target"], ["cpu", "sam3", "registration"]
         )
         self.assertEqual(preparation["with"]["target"], "${{ matrix.target }}")
+        datasets = workflow("mlops-datasets")["jobs"]["build-and-push-datasets"]
+        self.assertNotIn("matrix", datasets.get("strategy", {}))
+        self.assertEqual(datasets["with"]["target"], "runtime")
+        self.assertEqual(datasets["with"]["container-name"], "nachet-dataset-release")
 
     def test_preparation_keeps_prerelease_versions_for_previews(self):
         steps = workflow("mlops-preparation")["jobs"]["version"]["steps"]

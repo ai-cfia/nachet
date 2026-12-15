@@ -7,8 +7,7 @@ on:
     paths:
       - "mlops/datasets/**"
       - "mlops/blob/**"
-      - "mlops/workflows/scripts/dataset_release_smoke.py"
-      - "mlops/workflows/tests/test_dataset_release_smoke.py"
+      - "mlops/workflows/dataset-utilities-workflow-template.yaml"
       - ".github/workflows/mlops-datasets-build.yml"
 
   push:
@@ -16,8 +15,7 @@ on:
     paths:
       - "mlops/datasets/**"
       - "mlops/blob/**"
-      - "mlops/workflows/scripts/dataset_release_smoke.py"
-      - "mlops/workflows/tests/test_dataset_release_smoke.py"
+      - "mlops/workflows/dataset-utilities-workflow-template.yaml"
       - ".github/workflows/mlops-datasets-build.yml"
 
 permissions:
@@ -62,6 +60,7 @@ jobs:
       working-directory: mlops/datasets
       dockerfile-folder-path: mlops
       dockerfile-path: mlops/datasets/Dockerfile
+      target: runtime
       container-name: nachet-dataset-release
       tag: ${{ github.sha }}
       release-version: ${{ needs.version.outputs.version }}

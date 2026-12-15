@@ -9,14 +9,14 @@ import os
 from decimal import Decimal
 from itertools import batched
 from threading import Event, Thread
-from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from progress_logging import PROGRESS_INTERVAL_SECONDS
+import fiftyone as fo
+from bson import ObjectId
+from fiftyone.core.odm.utils import validate_field_name
+from fiftyone.core.sample import SampleView
 
-if TYPE_CHECKING:
-    import fiftyone as fo
-    from fiftyone.core.sample import SampleView
+PROGRESS_INTERVAL_SECONDS = 300
 
 type Box = tuple[Decimal, Decimal, Decimal, Decimal]
 
@@ -114,10 +114,6 @@ def merge_label_sets(
     count = 0
     reporter.start()
     try:
-        import fiftyone as fo
-        from bson import ObjectId
-        from fiftyone.core.odm.utils import validate_field_name
-
         dataset = fo.load_dataset(dataset_name)
         if dataset.media_type == "group":
             raise ValueError("Label-set merge requires a dataset without group slices")
@@ -157,6 +153,11 @@ def merge_label_sets(
         dataset.reload()
         dataset.rename_sample_field(staging_field, destination)
     except BaseException:
+        logger.exception(
+            "Label-set merge failed on dataset %r during %s",
+            dataset_name,
+            phase,
+        )
         if dataset is not None and staging_field is not None:
             phase = "cleaning up the staged field"
             try:
