@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 from argparse import ArgumentParser
 from dataclasses import asdict, dataclass
@@ -19,7 +20,6 @@ if TYPE_CHECKING:
 
 
 TrainingKind = Literal["detector", "classifier"]
-TRAINING_SPLITS = ("train", "validation")
 
 
 @dataclass(frozen=True)
@@ -116,13 +116,20 @@ def _split_rows(reader: ReleasedDataset, kind: TrainingKind, split: Split):
     return index(split)
 
 
+def training_splits(reader: ReleasedDataset, kind: TrainingKind) -> dict[str, Split]:
+    """Map the trainer's internal validation slot to the release's Test split."""
+    has_test = next(_split_rows(reader, kind, "test"), None) is not None
+    return {"train": "train", "validation": "test" if has_test else "validation"}
+
+
 def check_training_release(
     release: ReleaseInput, kind: TrainingKind, *, verify_media: bool
 ) -> dict[str, str]:
-    """Check train/validation availability and return the verified MLflow identity."""
+    """Check training inputs and return the verified MLflow identity."""
     reader = asyncio.run(_open_release(release, verify_media))
     try:
-        for split in TRAINING_SPLITS:
+        splits = training_splits(reader, kind)
+        for split in splits.values():
             rows = _split_rows(reader, kind, split)
             if next(rows, None) is None:
                 raise ValueError(f"Release has no {kind} samples in the {split} split")
@@ -132,7 +139,10 @@ def check_training_release(
             raise ValueError(
                 "Release has no reviewed bounding boxes in the train split"
             )
-        return reader.registration.training_reference()
+        reference = reader.registration.training_reference()
+        if splits["validation"] == "test":
+            reference["dataset_split"] = "test"
+        return reference
     finally:
         reader.controller.storage.close()
 
@@ -146,11 +156,18 @@ def load_training_release(
     release = ReleaseInput(**json.loads(value))
     reader = asyncio.run(_open_release(release, verify_media=False))
     dataset = DatasetDict()
-    for split in TRAINING_SPLITS:
-        rows = list(_split_rows(reader, kind, split))
-        dataset[split] = Dataset.from_list(rows)
+    splits = training_splits(reader, kind)
+    if splits["validation"] == "validation":
+        logging.getLogger(__name__).warning(
+            "Release %s/%s has no %s Test samples. Using Validation during training. "
+            "Use a separate dataset for checkpoint evaluation.",
+            release.name, release.version, kind,
+        )
+    for trainer_split, release_split in splits.items():
+        rows = list(_split_rows(reader, kind, release_split))
+        dataset[trainer_split] = Dataset.from_list(rows)
         if kind == "classifier":
-            dataset[split] = dataset[split].cast_column(
+            dataset[trainer_split] = dataset[trainer_split].cast_column(
                 "label", ClassLabel(names=list(reader.categories.values()))
             )
     return dataset, reader

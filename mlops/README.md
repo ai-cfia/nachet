@@ -44,11 +44,16 @@ contains both the model and image processor configurations. In that case
 
 A CPU pod verifies the ready release, manifest pin, and object checksums before
 the workflow schedules a GPU pod. RT-DETR reads the reviewed detection PNGs and
-boxes. Swin reads the published crops and their labels. Both use the declared
-train and validation splits, reserve the test split, and assign class indices
-by sorted reviewed COCO category ID. Training streams verified media by batch
+boxes. Swin reads the published crops and their labels. Both assign class
+indices by sorted reviewed COCO category ID. Training streams verified media by batch
 from S3 without a local image cache. The parent and child MLflow runs record
 `dataset_name`, `dataset_version`, and `dataset_manifest_sha256`.
+
+Both trainers learn from `train` and check progress on `test`. MLflow records
+`dataset_split=test` so a resumed run cannot silently switch splits. If a
+release has no Test samples for that model, the trainer keeps using
+`validation` internally. In that case, use a separate dataset for checkpoint
+evaluation.
 
 Leave the release parameters empty to use the existing PVC dataset inputs.
 
