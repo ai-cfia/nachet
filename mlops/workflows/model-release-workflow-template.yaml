@@ -30,8 +30,6 @@ spec:
         description: Nonempty JSON list from verify-dataset-release. A training-only run produces [] and cannot be released.
       - name: checkpoint-results
         value: "[]"
-      - name: dataset-credentials-secret
-        value: nachet-training-dataset-release
       - name: gpu-node
         value: ai-lab-1
         enum: [ai-lab-1, ai-lab-2, ai-lab-3]
@@ -426,7 +424,7 @@ spec:
           - "{{inputs.parameters.device}}"
         envFrom:
           - secretRef:
-              name: "{{workflow.parameters.dataset-credentials-secret}}"
+              name: nachet-training-dataset-release
               # Standalone releases evaluating only external files need no dataset credentials.
               optional: true
           - secretRef:

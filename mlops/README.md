@@ -26,8 +26,9 @@ Both Argo training workflows require a published dataset. Supply
 Set `dataset-container` if the bucket differs from `DATASET_CONTAINER` in the
 release credentials Secret. Use the default `smoke` profile for a small release.
 
-Training and model release use the `nachet-training-dataset-release` Secret by default.
-Set `dataset-credentials-secret` to use another Secret. The Secret needs
+On Howard, External Secrets syncs the `nachet-training-dataset-release` Secret
+from Vault. Training and evaluation containers load it through `envFrom`.
+The Secret needs
 `DATASET_DATABASE_URL`, `DATASET_REGISTRY_SCHEMA` for a non-default PostgreSQL
 schema, and S3 read credentials. For Ceph, use the dataset-specific
 `S3_ENDPOINT_URL`, `S3_ACCESS_KEY`, and `S3_SECRET_KEY` settings. Grant read

@@ -95,10 +95,10 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 self.assertEqual(
                     volumes[model_mount["name"]]["emptyDir"]["medium"], "Memory"
                 )
-                dataset_secret = "{{workflow.parameters.dataset-credentials-secret}}"
                 train_args = train["args"]
                 self.assertNotIn("--model-path", train_args)
                 for name in (
+                    "dataset-credentials-secret",
                     "train-dir",
                     "validation-dir",
                     "dataset-config",
@@ -114,17 +114,13 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 self.assertNotIn(
                     "/inputs", [m["mountPath"] for m in train["volumeMounts"]]
                 )
-                self.assertEqual(
-                    defaults["dataset-credentials-secret"],
-                    "nachet-training-dataset-release",
-                )
                 for container in (
                     preflight,
                     train,
                     templates["evaluate-checkpoint"]["container"],
                 ):
                     self.assertIn(
-                        dataset_secret,
+                        "nachet-training-dataset-release",
                         [
                             source["secretRef"]["name"]
                             for source in container["envFrom"]

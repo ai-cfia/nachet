@@ -441,12 +441,13 @@ class ReleaseWorkflowTest(unittest.TestCase):
         ):
             params = {item["name"]: item for item in section["parameters"]}
             self.assertNotIn("validation-input", params)
+            self.assertNotIn("dataset-credentials-secret", params)
             self.assertNotIn(key, params["resolved-evaluation-sets"])
 
     def test_human_gates_and_token_are_kept_at_their_boundaries(self):
         container = self.templates["evaluate-converted"]["container"]
         self.assertIn(
-            "{{workflow.parameters.dataset-credentials-secret}}",
+            "nachet-training-dataset-release",
             [item["secretRef"]["name"] for item in container["envFrom"]],
         )
         self.assertNotIn("--input", container["args"])
