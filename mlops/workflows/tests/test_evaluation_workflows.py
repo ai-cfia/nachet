@@ -51,9 +51,8 @@ class EvaluationWorkflowTests(unittest.TestCase):
             if item["name"] == parameter
         )
         self.assertEqual(validation_argument["value"], "none")
-        self.assertEqual(
-            step["when"], "{{=workflow.parameters['" + parameter + "'] != 'none'}}"
-        )
+        self.assertIn("workflow.parameters['" + parameter + "'] != 'none'", step["when"])
+        self.assertIn("evaluation-sets", step["when"])
         self.assertEqual(
             step["withParam"],
             "{{steps.check-checkpoint-selections.outputs.parameters.selected-checkpoints}}",
@@ -151,6 +150,7 @@ class EvaluationWorkflowTests(unittest.TestCase):
         replacements = {
             "{{inputs.parameters.mlflow-run-id}}": parent.info.run_id,
             "{{inputs.parameters.checkpoint}}": "checkpoint-1",
+            "{{inputs.parameters.evaluation-sets}}": "[]",
             "{{workflow.name}}": "smoke",
             "{{workflow.parameters." + parameter + "}}": external,
             "/checkpoint/": str(root / "checkpoint") + "/",

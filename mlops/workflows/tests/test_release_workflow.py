@@ -52,6 +52,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
             "/inputs/": str(self.root / "inputs") + "/",
             "/exports/": str(self.root / "exports") + "/",
             "/tmp/": str(self.root / "tmp") + "/",
+            "/work/": str(self.root / "work") + "/",
             "/scratch/": str(self.root / "scratch") + "/",
             "{{=toJson({'enum': jsonpath(inputs.parameters.checkpoints, '$')})}}": json.dumps(
                 {"enum": json.loads(parameters["checkpoints"])}
@@ -67,6 +68,11 @@ class ReleaseWorkflowTest(unittest.TestCase):
                 for key, value in parameters.items()
             }
         )
+
+        replacements.update({
+            "{{workflow.parameters." + key + "}}": value
+            for key, value in parameters.items()
+        })
 
         def render(value):
             if value in {"/checkpoint", "/inputs", "/exports", "/tmp", "/scratch"}:
@@ -108,13 +114,67 @@ class ReleaseWorkflowTest(unittest.TestCase):
                 self.root = Path(temporary)
                 self.check_release(kind)
 
-    def check_release(self, kind):
+    def test_named_classifier_sets_reach_review_and_publication(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            self.root = Path(tmp)
+            self.check_release("classifier", named=True)
+
+    def test_named_detector_sets_reach_review_and_publication(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            self.root = Path(tmp)
+            self.check_release("detector", named=True)
+
+    def evaluate_named_candidates(self, parameters, env, inputs, external):
+        kind = parameters["model-kind"]
+        spec = yaml.safe_load(
+            (
+                MLOPS / "workflows" / f"{kind}-training-workflow-template.yaml"
+            ).read_text()
+        )["spec"]
+        templates = {t["name"]: t for t in spec["templates"]}
+        values = {
+            p["name"]: p.get("value", "") for p in spec["arguments"]["parameters"]
+        }
+        values.update(parameters)
+        # Start at the preflight output boundary. Both sets use the same
+        # fixture to check that their reports remain independent.
+        counts = (
+            {folder.name: 1 for folder in (inputs / external).iterdir()}
+            if kind == "classifier" else {"Species A": 1}
+        )
+        source = {
+            "path": str((inputs / external).resolve()),
+            "overlap_note": "Overlap could not be fully checked.",
+        }
+        if kind == "detector":
+            source["working_directory"] = str(inputs.resolve())
+        values["evaluation-sets"] = json.dumps([
+            {"name": name, "source": source, "sample_count": len(counts),
+             "class_counts": counts, "skipped": 0}
+            for name in ("base", "uat")
+        ])
+        result = json.loads(
+            self.run_container(templates["evaluate-checkpoint"], values, inputs, env)
+        )
+        self.assertEqual([row["name"] for row in result["sets"]], ["base", "uat"])
+        self.assertEqual(len({row["mlflow_run_id"] for row in result["sets"]}), 2)
+        self.assertEqual([row["skipped"] for row in result["sets"]], [0, 0])
+        parameters["resolved-evaluation-sets"] = values["evaluation-sets"]
+        parameters["checkpoint-results"] = json.dumps([result])
+        return [result]
+
+    def check_release(self, kind, named=False):
         inputs = self.root / "inputs"
         inputs.mkdir()
         (self.root / "tmp").mkdir()
         checkpoint = self.root / "source/checkpoint-1"
         if kind == "classifier":
             model = save_tiny_swin(checkpoint)
+            if named:
+                # Both the model and folders contain a mix of numbered and plain species.
+                model.config.id2label[0] = "01 " + model.config.id2label[0]
+                model.config.label2id = {label: i for i, label in model.config.id2label.items()}
+                model.config.save_pretrained(checkpoint)
             processor = ViTImageProcessor(size={"height": 32, "width": 32})
             for label in model.config.id2label.values():
                 folder = inputs / "external" / label
@@ -194,13 +254,15 @@ class ReleaseWorkflowTest(unittest.TestCase):
             mlflow.set_tracking_uri(previous_tracking_uri)
         client.set_terminated(parent.info.run_id)
         parameters = {
+            "resolved-evaluation-sets": "[]",
+            "checkpoint-results": "[]",
             "model-kind": kind,
             "training-run": "training",
             "checkpoint": "checkpoint-1",
             "checkpoints": '["checkpoint-1"]',
             "quantize": "true",
             "device": "cpu",
-            "validation-input": external,
+            "validation-input": "none" if named else external,
             "mlflow-run-id": parent.info.run_id,
         }
         trainer_python = Path(
@@ -212,6 +274,8 @@ class ReleaseWorkflowTest(unittest.TestCase):
                 [
                     str(MLOPS / "training" / kind / "src"),
                     str(MLOPS / "training"),
+                    str(MLOPS / "datasets"),
+                    str(MLOPS),
                 ]
             ),
             "MLFLOW_TRACKING_URI": (self.root / "mlruns").as_uri(),
@@ -235,6 +299,8 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertEqual(
             staged.read_bytes(), (checkpoint / "model.safetensors").read_bytes()
         )
+        if named:
+            candidates = self.evaluate_named_candidates(parameters, trainer_env, inputs, external)
         self.run_container(
             self.export_templates["export"], parameters, MLOPS / "export", export_env
         )
@@ -285,6 +351,35 @@ class ReleaseWorkflowTest(unittest.TestCase):
                     trainer_env,
                 )
             )
+            if named:
+                self.assertEqual(
+                    [row["name"] for row in result["sets"]], ["base", "uat"]
+                )
+                aggregate = (
+                    exports
+                    / "evaluation"
+                    / values["variant"]
+                    / "reports"
+                    / metrics_name
+                )
+                records = json.loads(aggregate.read_text())["sets"]
+                self.assertEqual([item["name"] for item in records], ["base", "uat"])
+                for record in records:
+                    self.assertEqual(record["source"]["path"], external)
+                    self.assertNotIn("working_directory", record["source"])
+                    self.assertIn("Overlap could not be fully checked.", record["overlap_note"])
+                    self.assertTrue(record["scores"])
+                    self.assertTrue(record["class_counts"])
+                for row in result["sets"]:
+                    run = client.get_run(row["mlflow_run_id"])
+                    self.assertEqual(run.info.status, "FINISHED")
+                    self.assertEqual(
+                        run.data.tags["nachet.evaluation.set"], row["name"]
+                    )
+                    self.assertEqual(
+                        run.data.tags["nachet.evaluation.variant"], values["variant"]
+                    )
+                continue
             child = client.get_run(result["mlflow_run_id"])
             self.assertEqual(child.info.status, "FINISHED")
             self.assertEqual(child.data.tags["mlflow.parentRunId"], parent.info.run_id)
@@ -339,8 +434,19 @@ class ReleaseWorkflowTest(unittest.TestCase):
                 model_file.read_bytes(),
             )
 
+            if named:
+                reports = self.root / "tmp/release/evaluation"
+                self.assertEqual(
+                    json.loads((reports / "checkpoint-results.json").read_text()), candidates
+                )
+                for variant in (["browser"] if browser else ["fp32", "int8"]):
+                    metrics = json.loads((reports / f"{variant}-metrics.json").read_text())
+                    self.assertEqual([r["name"] for r in metrics["sets"]], ["base", "uat"])
+
     def test_human_gates_and_token_are_kept_at_their_boundaries(self):
         selected = self.templates["release-selected"]["steps"]
+        review = {p["name"]: p["value"] for p in selected[0][0]["arguments"]["parameters"]}
+        self.assertEqual(review["results"], "{{inputs.parameters.checkpoint-results}}")
         self.assertIn("!= 'none'", selected[-1][0]["when"])
         release = self.templates["release-model"]["steps"]
         approval = next(
@@ -348,6 +454,9 @@ class ReleaseWorkflowTest(unittest.TestCase):
             for index, group in enumerate(release)
             if group[0].get("template") == "publication-review"
         )
+        scores = {p["name"]: p["value"] for p in release[approval][0]["arguments"]["parameters"]}
+        for variant in ("fp32", "int8", "browser"):
+            self.assertIn(f"evaluate-{variant}", scores[f"{variant}-results"])
         for index, group in enumerate(release):
             step = group[0]
             if step.get("template") == "evaluate-converted":
