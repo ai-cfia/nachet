@@ -27,12 +27,10 @@ MLOPS = Path(__file__).resolve().parents[2]
 
 class ReleaseWorkflowTest(unittest.TestCase):
     def setUp(self):
-        self.templates = {
-            item["name"]: item
-            for item in yaml.safe_load(
-                (MLOPS / "workflows/model-release-workflow-template.yaml").read_text(),
-            )["spec"]["templates"]
-        }
+        self.spec = yaml.safe_load(
+            (MLOPS / "workflows/model-release-workflow-template.yaml").read_text()
+        )["spec"]
+        self.templates = {item["name"]: item for item in self.spec["templates"]}
         self.export_templates = {
             item["name"]: item
             for item in yaml.safe_load(
@@ -107,24 +105,15 @@ class ReleaseWorkflowTest(unittest.TestCase):
         )
         return process.stdout
 
-    def test_selected_artifacts_are_evaluated_in_mlflow_then_packaged(self):
-        for kind in ("classifier", "detector"):
-            with (
-                self.subTest(kind=kind),
-                tempfile.TemporaryDirectory(dir="/tmp") as temporary,
-            ):
-                self.root = Path(temporary)
-                self.check_release(kind)
-
     def test_named_classifier_sets_reach_review_and_publication(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
             self.root = Path(tmp)
-            self.check_release("classifier", named=True)
+            self.check_release("classifier")
 
     def test_named_detector_sets_reach_review_and_publication(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
             self.root = Path(tmp)
-            self.check_release("detector", named=True)
+            self.check_release("detector")
 
     def evaluate_named_candidates(self, parameters, env, inputs, external):
         kind = parameters["model-kind"]
@@ -173,20 +162,19 @@ class ReleaseWorkflowTest(unittest.TestCase):
         parameters["checkpoint-results"] = json.dumps([result])
         return [result]
 
-    def check_release(self, kind, named=False):
+    def check_release(self, kind):
         inputs = self.root / "inputs"
         inputs.mkdir()
         (self.root / "tmp").mkdir()
         checkpoint = self.root / "source/checkpoint-1"
         if kind == "classifier":
             model = save_tiny_swin(checkpoint)
-            if named:
-                # Both the model and folders contain a mix of numbered and plain species.
-                model.config.id2label[0] = "01 " + model.config.id2label[0]
-                model.config.label2id = {
-                    label: i for i, label in model.config.id2label.items()
-                }
-                model.config.save_pretrained(checkpoint)
+            # Both the model and folders contain a mix of numbered and plain species.
+            model.config.id2label[0] = "01 " + model.config.id2label[0]
+            model.config.label2id = {
+                label: i for i, label in model.config.id2label.items()
+            }
+            model.config.save_pretrained(checkpoint)
             processor = ViTImageProcessor(size={"height": 32, "width": 32})
             for label in model.config.id2label.values():
                 folder = inputs / "external" / label
@@ -274,7 +262,6 @@ class ReleaseWorkflowTest(unittest.TestCase):
             "checkpoints": '["checkpoint-1"]',
             "quantize": "true",
             "device": "cpu",
-            "validation-input": "none" if named else external,
             "mlflow-run-id": parent.info.run_id,
         }
         trainer_python = Path(
@@ -311,10 +298,9 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertEqual(
             staged.read_bytes(), (checkpoint / "model.safetensors").read_bytes()
         )
-        if named:
-            candidates = self.evaluate_named_candidates(
-                parameters, trainer_env, inputs, external
-            )
+        candidates = self.evaluate_named_candidates(
+            parameters, trainer_env, inputs, external
+        )
         self.run_container(
             self.export_templates["export"], parameters, MLOPS / "export", export_env
         )
@@ -365,54 +351,43 @@ class ReleaseWorkflowTest(unittest.TestCase):
                     trainer_env,
                 )
             )
-            if named:
-                self.assertEqual(
-                    [row["name"] for row in result["sets"]], ["base", "uat"]
-                )
-                aggregate = (
-                    exports
-                    / "evaluation"
-                    / values["variant"]
-                    / "reports"
-                    / metrics_name
-                )
-                records = json.loads(aggregate.read_text())["sets"]
-                self.assertEqual([item["name"] for item in records], ["base", "uat"])
-                for record in records:
-                    self.assertEqual(record["source"]["path"], external)
-                    self.assertNotIn("working_directory", record["source"])
-                    self.assertIn(
-                        "Overlap could not be fully checked.", record["overlap_note"]
-                    )
-                    self.assertTrue(record["scores"])
-                    self.assertTrue(record["class_counts"])
-                for row in result["sets"]:
-                    run = client.get_run(row["mlflow_run_id"])
-                    self.assertEqual(run.info.status, "FINISHED")
-                    self.assertEqual(
-                        run.data.tags["nachet.evaluation.set"], row["name"]
-                    )
-                    self.assertEqual(
-                        run.data.tags["nachet.evaluation.variant"], values["variant"]
-                    )
-                continue
-            child = client.get_run(result["mlflow_run_id"])
-            self.assertEqual(child.info.status, "FINISHED")
-            self.assertEqual(child.data.tags["mlflow.parentRunId"], parent.info.run_id)
-            report = (
+            self.assertEqual([row["name"] for row in result["sets"]], ["base", "uat"])
+            aggregate = (
                 exports / "evaluation" / values["variant"] / "reports" / metrics_name
             )
-            metadata = json.loads(report.read_text())["onnx_model"]
-            artifact = exports / values["onnx-file"]
-            self.assertEqual(
-                metadata["sha256"], hashlib.sha256(artifact.read_bytes()).hexdigest()
-            )
-            downloaded = Path(
-                client.download_artifacts(
-                    child.info.run_id, "evaluation/" + metrics_name
+            records = json.loads(aggregate.read_text())["sets"]
+            self.assertEqual([item["name"] for item in records], ["base", "uat"])
+            for record in records:
+                self.assertEqual(record["source"]["path"], external)
+                self.assertNotIn("working_directory", record["source"])
+                self.assertIn(
+                    "Overlap could not be fully checked.", record["overlap_note"]
                 )
-            )
-            self.assertEqual(downloaded.read_bytes(), report.read_bytes())
+                self.assertTrue(record["scores"])
+                self.assertTrue(record["class_counts"])
+            for row in result["sets"]:
+                run = client.get_run(row["mlflow_run_id"])
+                self.assertEqual(run.info.status, "FINISHED")
+                self.assertEqual(run.data.tags["nachet.evaluation.set"], row["name"])
+                self.assertEqual(
+                    run.data.tags["nachet.evaluation.variant"], values["variant"]
+                )
+                self.assertEqual(
+                    run.data.tags["mlflow.parentRunId"], parent.info.run_id
+                )
+                record = next(item for item in records if item["name"] == row["name"])
+                metadata = record["metrics"]["onnx_model"]
+                artifact = exports / values["onnx-file"]
+                self.assertEqual(
+                    metadata["sha256"],
+                    hashlib.sha256(artifact.read_bytes()).hexdigest(),
+                )
+                downloaded = Path(
+                    client.download_artifacts(
+                        run.info.run_id, "evaluation/" + metrics_name
+                    )
+                )
+                self.assertEqual(json.loads(downloaded.read_text()), record["metrics"])
 
         for browser in (False, True) if kind == "classifier" else (False,):
             shutil.rmtree(self.root / "tmp")
@@ -450,21 +425,31 @@ class ReleaseWorkflowTest(unittest.TestCase):
                 model_file.read_bytes(),
             )
 
-            if named:
-                reports = self.root / "tmp/release/evaluation"
-                self.assertEqual(
-                    json.loads((reports / "checkpoint-results.json").read_text()),
-                    candidates,
-                )
-                for variant in ["browser"] if browser else ["fp32", "int8"]:
-                    metrics = json.loads(
-                        (reports / f"{variant}-metrics.json").read_text()
-                    )
-                    self.assertEqual(
-                        [r["name"] for r in metrics["sets"]], ["base", "uat"]
-                    )
+            reports = self.root / "tmp/release/evaluation"
+            self.assertEqual(
+                json.loads((reports / "checkpoint-results.json").read_text()),
+                candidates,
+            )
+            for variant in ["browser"] if browser else ["fp32", "int8"]:
+                metrics = json.loads((reports / f"{variant}-metrics.json").read_text())
+                self.assertEqual([r["name"] for r in metrics["sets"]], ["base", "uat"])
+
+    def test_release_requires_checked_evaluation_sets(self):
+        for section, key in (
+            (self.spec["arguments"], "value"),
+            (self.templates["release-selected"]["inputs"], "default"),
+        ):
+            params = {item["name"]: item for item in section["parameters"]}
+            self.assertNotIn("validation-input", params)
+            self.assertNotIn(key, params["resolved-evaluation-sets"])
 
     def test_human_gates_and_token_are_kept_at_their_boundaries(self):
+        container = self.templates["evaluate-converted"]["container"]
+        self.assertIn(
+            "{{workflow.parameters.dataset-credentials-secret}}",
+            [item["secretRef"]["name"] for item in container["envFrom"]],
+        )
+        self.assertNotIn("--input", container["args"])
         selected = self.templates["release-selected"]["steps"]
         review = {
             p["name"]: p["value"] for p in selected[0][0]["arguments"]["parameters"]

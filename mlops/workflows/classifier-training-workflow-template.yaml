@@ -19,14 +19,11 @@ spec:
         description: Full export image reference. Use a digest to pin the build.
         value: ghcr.io/ai-cfia/nachet-export:main
       - name: dataset-name
-        description: Reviewed dataset release name. Leave release parameters empty for PVC input.
-        value: ""
+        description: Reviewed dataset release name.
       - name: dataset-version
         description: Version of the reviewed dataset release.
-        value: ""
       - name: expected-manifest-sha256
         description: SHA-256 returned by publication of the ready dataset release.
-        value: ""
       - name: dataset-container
         description: S3 bucket for the release. Defaults to DATASET_CONTAINER in the release Secret.
         value: ""
@@ -36,21 +33,6 @@ spec:
       - name: evaluation-sets
         description: JSON list of named validation inputs. See the MLOps README.
         value: "[]"
-      - name: external-validation-dir
-        description: >-
-          External validation image folder below inputs, evaluated after
-          checkpoint selection. Separate from the training holdout.
-          Leave as none to use only the named sets, if any.
-        value: none
-      - name: validation-dir
-        description: >-
-          Validation image folder below inputs, or none to reserve 15% of
-          training images for validation.
-        value: none
-      - name: train-dir
-        description: >-
-          Training folder below inputs, with one subfolder per species.
-        value: Training
       - name: model-source
         description: >-
           S3 base model URI, required for fresh training or a checkpoint missing
@@ -150,12 +132,6 @@ spec:
       steps:
         - - name: verify-dataset-release
             template: verify-dataset-release
-            when: >-
-              {{=workflow.parameters['dataset-name'] != '' ||
-              workflow.parameters['dataset-version'] != '' ||
-              workflow.parameters['expected-manifest-sha256'] != '' ||
-              workflow.parameters['dataset-container'] != '' ||
-              workflow.parameters['external-validation-dir'] != 'none' || len(fromJSON(workflow.parameters['evaluation-sets'])) > 0}}
         - - name: initialize-run
             template: initialize-run
         - - name: train
@@ -205,7 +181,7 @@ spec:
                   value: "{{steps.initialize-run.outputs.parameters.mlflow-run-id}}"
         - - name: evaluate-checkpoints
             template: evaluate-checkpoint
-            when: "{{=workflow.parameters['external-validation-dir'] != 'none' || len(fromJSON(workflow.parameters['evaluation-sets'])) > 0}}"
+            when: "{{=len(fromJSON(workflow.parameters['evaluation-sets'])) > 0}}"
             withParam: >-
               {{steps.check-checkpoint-selections.outputs.parameters.selected-checkpoints}}
             arguments:
@@ -220,7 +196,7 @@ spec:
             templateRef:
               name: nachet-model-release
               template: release-selected
-            when: "{{=workflow.parameters['external-validation-dir'] != 'none' || len(fromJSON(workflow.parameters['evaluation-sets'])) > 0}}"
+            when: "{{=len(fromJSON(workflow.parameters['evaluation-sets'])) > 0}}"
             arguments:
               parameters:
                 - name: model-kind
@@ -238,11 +214,7 @@ spec:
                 - name: resolved-evaluation-sets
                   value: "{{steps.verify-dataset-release.outputs.parameters.evaluation-sets}}"
                 - name: checkpoint-results
-                  value: "{{=len(fromJSON(workflow.parameters['evaluation-sets'])) > 0 ? steps['evaluate-checkpoints'].outputs.result : '[]'}}"
-                - name: dataset-credentials-secret
-                  value: "{{workflow.parameters.dataset-credentials-secret}}"
-                - name: validation-input
-                  value: "{{workflow.parameters.external-validation-dir}}"
+                  value: "{{steps.evaluate-checkpoints.outputs.result}}"
                 - name: gpu-node
                   value: "{{workflow.parameters.gpu-node}}"
       outputs:
@@ -297,12 +269,9 @@ spec:
           - "{{workflow.parameters.dataset-container}}"
           - --sets-output
           - /tmp/sets.json
-          - --external
-          - "{{workflow.parameters.external-validation-dir}}"
         envFrom:
           - secretRef:
               name: "{{workflow.parameters.dataset-credentials-secret}}"
-              optional: true
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -359,11 +328,7 @@ spec:
           - --dataset-container
           - "{{workflow.parameters.dataset-container}}"
           - --dataset-root
-          - /inputs
-          - --train-dir
-          - "{{workflow.parameters.train-dir}}"
-          - --validation-dir
-          - "{{workflow.parameters.validation-dir}}"
+          - /scratch
           - --model-source
           - "{{workflow.parameters.model-source}}"
           - --run-profile
@@ -402,7 +367,6 @@ spec:
               name: nachet-training-s3
           - secretRef:
               name: "{{workflow.parameters.dataset-credentials-secret}}"
-              optional: true
         env:
           - name: MLFLOW_EXPERIMENT_NAME
             value: Swin-classifier-training
@@ -428,10 +392,6 @@ spec:
               - ALL
           readOnlyRootFilesystem: true
         volumeMounts:
-          - name: training-storage
-            mountPath: /inputs
-            subPath: nachet/classifier-training/inputs
-            readOnly: true
           - name: run-output
             mountPath: /runs
           - name: scratch
@@ -500,14 +460,11 @@ spec:
           - classifier
           - --model-path
           - "/checkpoint/{{inputs.parameters.checkpoint}}"
-          - --input
-          - "/inputs/{{workflow.parameters.external-validation-dir}}"
           - --sets
           - "{{inputs.parameters.evaluation-sets}}"
         envFrom:
           - secretRef:
               name: "{{workflow.parameters.dataset-credentials-secret}}"
-              optional: true
           - secretRef:
               name: nachet-training-s3
         env:

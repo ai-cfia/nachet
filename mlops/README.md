@@ -21,12 +21,12 @@ release is detector-only. Hand off the publication's dataset name, version,
 manifest SHA-256, and S3 bucket.
 [Reviewed-data handoff in #968](https://github.com/ai-cfia/nachet/issues/968)
 
-Submit `nachet-detector-training` and `nachet-classifier-training` with the same
-`dataset-name`, `dataset-version`, and `expected-manifest-sha256` parameters.
+Both Argo training workflows require a published dataset. Supply
+`dataset-name`, `dataset-version` and `expected-manifest-sha256` from the release.
 Set `dataset-container` if the bucket differs from `DATASET_CONTAINER` in the
 release credentials Secret. Use the default `smoke` profile for a small release.
 
-Both workflows use the `nachet-training-dataset-release` Secret by default.
+Training and model release use the `nachet-training-dataset-release` Secret by default.
 Set `dataset-credentials-secret` to use another Secret. The Secret needs
 `DATASET_DATABASE_URL`, `DATASET_REGISTRY_SCHEMA` for a non-default PostgreSQL
 schema, and S3 read credentials. For Ceph, use the dataset-specific
@@ -54,20 +54,25 @@ has no samples for the selected model, the workflow stops before GPU training.
 The `validation` split stays available for checkpoint evaluation. MLflow records
 `dataset_split=test` to prevent resuming a run that used a different split.
 
-Leave the release parameters empty to use the existing PVC dataset inputs.
-
 ## Evaluate candidate checkpoints
 
-With `evaluation-sets=[]` and the external input set to `none`, training
-ends after checkpoint review. The existing `external-validation-dir`
-(classifier) and `external-validation-config` (detector) still work alone.
-When combined with named sets, the external input is named `base`.
+Set `evaluation-sets` on the training workflow to choose the datasets for
+checkpoint and export evaluation. Leave it at `[]` to stop after checkpoint
+review. The CPU step checks the selected inputs before training.
 
-Named sets require a pinned training release. Pass `evaluation-sets` to the
-training workflow. The CPU preflight checks each input before training and
-passes the resolved sets to `nachet-model-release`. When running that workflow
-on its own, supply the JSON output from `verify-dataset-release` as
-`resolved-evaluation-sets`, or use `validation-input` for one external dataset.
+Before deploying these templates, let any runs using the old external inputs
+finish model release. A run paused at checkpoint review may otherwise resume
+with a release template that requires inputs the old workflow never supplied.
+
+When updating a saved submission, replace `train-dir` and `validation-dir`
+or `dataset-config` with the release parameters above. Move any
+`external-validation-dir` or `external-validation-config` into a named
+entry in `evaluation-sets`. The standalone trainer CLIs still accept local data.
+
+The training workflow passes the checked sets to `nachet-model-release`.
+For a standalone model release, supply the nonempty `evaluation-sets` output
+from `verify-dataset-release` as `resolved-evaluation-sets` in place of
+`validation-input`.
 
 Give each set a unique name and one source. This classifier example compares
 the training release’s Validation images with a separate UAT folder.
@@ -96,8 +101,7 @@ Enable crop generation for classifier datasets.
 
 Preflight verifies released files against their checksums. Evaluators read the
 images directly from the release. For external inputs, preflight checks that
-the images can be read. Without a pinned training release, it cannot check
-label compatibility or overlap with training data.
+the images can be read and compares labels with the training release.
 
 The workflow keeps overlapping samples and warns when it finds a match or
 cannot rule one out. If an image was used during training, its score is not

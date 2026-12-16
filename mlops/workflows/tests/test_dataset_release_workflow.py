@@ -40,7 +40,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 self.assertEqual(
                     set(preflight["args"][2::2]),
                     {f"--{name}" for name in (*identity, "dataset-container")}
-                    | {"--external", "--sets-output", "--evaluation-sets"},
+                    | {"--sets-output", "--evaluation-sets"},
                 )
                 self.assertNotIn("nvidia.com/gpu", str(preflight.get("resources", {})))
                 self.assertEqual(train["resources"]["requests"]["nvidia.com/gpu"], "1")
@@ -73,11 +73,10 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                     )
                 self.assertEqual(
                     params["checkpoint-results"],
-                    "{{=len(fromJSON(workflow.parameters['evaluation-sets'])) > 0 "
-                    "? steps['evaluate-checkpoints'].outputs.result : '[]'}}",
+                    "{{steps.evaluate-checkpoints.outputs.result}}",
                 )
-                self.assertNotIn("model-path", defaults)
-                self.assertNotIn("model-source", steps[0][0]["when"])
+                self.assertNotIn("when", steps[0][0])
+                self.assertNotIn("validation-input", params)
                 self.assertEqual(
                     [mount["mountPath"] for mount in preflight["volumeMounts"]],
                     ["/tmp", "/inputs"],
@@ -99,27 +98,43 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 dataset_secret = "{{workflow.parameters.dataset-credentials-secret}}"
                 train_args = train["args"]
                 self.assertNotIn("--model-path", train_args)
-                local_args = (
-                    ("train-dir", "validation-dir")
-                    if kind == "classifier"
-                    else ("dataset-config",)
+                for name in (
+                    "train-dir",
+                    "validation-dir",
+                    "dataset-config",
+                    "external-validation-dir",
+                    "external-validation-config",
+                ):
+                    self.assertNotIn(name, defaults)
+                    self.assertNotIn(f"--{name}", train_args)
+                self.assertEqual(
+                    train_args[train_args.index("--model-source") + 1],
+                    "{{workflow.parameters.model-source}}",
                 )
-                for name in ("model-source", *local_args):
-                    self.assertEqual(
-                        train_args[train_args.index(f"--{name}") + 1],
-                        "{{workflow.parameters." + name + "}}",
-                    )
-                for container in (preflight, train):
+                self.assertNotIn(
+                    "/inputs", [m["mountPath"] for m in train["volumeMounts"]]
+                )
+                self.assertEqual(
+                    defaults["dataset-credentials-secret"],
+                    "nachet-training-dataset-release",
+                )
+                for container in (
+                    preflight,
+                    train,
+                    templates["evaluate-checkpoint"]["container"],
+                ):
                     self.assertIn(
                         dataset_secret,
                         [
                             source["secretRef"]["name"]
                             for source in container["envFrom"]
+                            if not source["secretRef"].get("optional")
                         ],
                     )
                 for name in (*identity, "dataset-container"):
-                    self.assertEqual(defaults[name], "")
-                    self.assertIn(f"['{name}'] != ''", steps[0][0]["when"])
+                    self.assertEqual(
+                        defaults[name], "" if name == "dataset-container" else None
+                    )
                     for container in (preflight, train):
                         args = container["args"]
                         self.assertEqual(

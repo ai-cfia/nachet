@@ -215,8 +215,8 @@ def classifier_info(data, classes, labels, keys, complete, *, external=False):
 def preflight(args, release):
     """Check each set against training. Two evaluation sets may share samples."""
     selected = TypeAdapter(list[ExternalSet | ReleasedSet]).validate_python(args.evaluation_sets)
-    if selected and release is None:
-        raise ValueError("Named evaluation sets require a pinned training release")
+    if release is None and (selected or args.external == "none"):
+        raise ValueError("Evaluation preflight requires a pinned training release")
     if args.external != "none":
         selected.insert(0, ExternalSet(name="base", path=args.external))
     sources = {}
@@ -227,17 +227,16 @@ def preflight(args, release):
         sources[name] = resolve_source(args.kind, release, item)
 
     if release is None:
-        if sources:
-            path = sources["base"]["path"]
-            if args.kind == "detector":
-                detector_info(path, model_labels=None)
-            else:
-                from validation_classifier import load_test_data
+        path = sources["base"]["path"]
+        if args.kind == "detector":
+            detector_info(path, model_labels=None)
+        else:
+            from validation_classifier import load_test_data
 
-                data, _ = load_test_data(path)
-                if not sum(1 for _ in external_rows(data)):
-                    raise ValueError(f"No classifier images in {path}")
-            print("No training release. Label compatibility and overlap were not checked.")
+            data, _ = load_test_data(path)
+            if not sum(1 for _ in external_rows(data)):
+                raise ValueError(f"No classifier images in {path}")
+        print("No training release. Label compatibility and overlap were not checked.")
         return []
 
     results = []

@@ -27,15 +27,11 @@ spec:
       - name: mlflow-run-id
         description: Parent MLflow run for checkpoint and converted-model results.
       - name: resolved-evaluation-sets
-        description: JSON output from verify-dataset-release. For standalone external input, use validation-input.
-        value: "[]"
+        description: Nonempty JSON list from verify-dataset-release. A training-only run produces [] and cannot be released.
       - name: checkpoint-results
         value: "[]"
       - name: dataset-credentials-secret
         value: nachet-training-dataset-release
-      - name: validation-input
-        value: none
-        description: External image directory or detector dataset config below inputs.
       - name: gpu-node
         value: ai-lab-1
         enum: [ai-lab-1, ai-lab-2, ai-lab-3]
@@ -52,13 +48,8 @@ spec:
           - name: checkpoints
           - name: mlflow-run-id
           - name: resolved-evaluation-sets
-            default: "[]"
           - name: checkpoint-results
             default: "[]"
-          - name: dataset-credentials-secret
-            default: nachet-training-dataset-release
-          - name: validation-input
-            default: none
           - name: gpu-node
       steps:
         - - name: choose-checkpoint
@@ -111,10 +102,6 @@ spec:
                   value: "{{inputs.parameters.resolved-evaluation-sets}}"
                 - name: checkpoint-results
                   value: "{{inputs.parameters.checkpoint-results}}"
-                - name: dataset-credentials-secret
-                  value: "{{inputs.parameters.dataset-credentials-secret}}"
-                - name: validation-input
-                  value: "{{inputs.parameters.validation-input}}"
                 - name: gpu-node
                   value: "{{inputs.parameters.gpu-node}}"
 
@@ -197,8 +184,6 @@ spec:
           - name: mlflow-run-id
           - name: resolved-evaluation-sets
           - name: checkpoint-results
-          - name: dataset-credentials-secret
-          - name: validation-input
           - name: gpu-node
       steps:
         - - name: export
@@ -237,10 +222,6 @@ spec:
                   value: "{{inputs.parameters.mlflow-run-id}}"
                 - name: resolved-evaluation-sets
                   value: "{{inputs.parameters.resolved-evaluation-sets}}"
-                - name: dataset-credentials-secret
-                  value: "{{inputs.parameters.dataset-credentials-secret}}"
-                - name: validation-input
-                  value: "{{inputs.parameters.validation-input}}"
                 - name: gpu-node
                   value: "{{inputs.parameters.gpu-node}}"
                 - name: device
@@ -266,10 +247,6 @@ spec:
                   value: "{{inputs.parameters.mlflow-run-id}}"
                 - name: resolved-evaluation-sets
                   value: "{{inputs.parameters.resolved-evaluation-sets}}"
-                - name: dataset-credentials-secret
-                  value: "{{inputs.parameters.dataset-credentials-secret}}"
-                - name: validation-input
-                  value: "{{inputs.parameters.validation-input}}"
                 - name: gpu-node
                   value: "{{inputs.parameters.gpu-node}}"
                 - name: device
@@ -295,10 +272,6 @@ spec:
                   value: "{{inputs.parameters.mlflow-run-id}}"
                 - name: resolved-evaluation-sets
                   value: "{{inputs.parameters.resolved-evaluation-sets}}"
-                - name: dataset-credentials-secret
-                  value: "{{inputs.parameters.dataset-credentials-secret}}"
-                - name: validation-input
-                  value: "{{inputs.parameters.validation-input}}"
                 - name: gpu-node
                   value: "{{inputs.parameters.gpu-node}}"
                 - name: device
@@ -381,8 +354,6 @@ spec:
           - name: checkpoint
           - name: mlflow-run-id
           - name: resolved-evaluation-sets
-          - name: dataset-credentials-secret
-          - name: validation-input
           - name: gpu-node
           - name: device
           - name: variant
@@ -445,8 +416,6 @@ spec:
           - "{{inputs.parameters.model-kind}}"
           - --model-path
           - "/checkpoint/{{inputs.parameters.checkpoint}}"
-          - --input
-          - "/inputs/{{inputs.parameters.validation-input}}"
           - --sets
           - "{{inputs.parameters.resolved-evaluation-sets}}"
           - --variant
@@ -457,7 +426,8 @@ spec:
           - "{{inputs.parameters.device}}"
         envFrom:
           - secretRef:
-              name: "{{inputs.parameters.dataset-credentials-secret}}"
+              name: "{{workflow.parameters.dataset-credentials-secret}}"
+              # Standalone releases evaluating only external files need no dataset credentials.
               optional: true
           - secretRef:
               name: nachet-training-s3

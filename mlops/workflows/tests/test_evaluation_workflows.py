@@ -40,20 +40,6 @@ class EvaluationWorkflowTests(unittest.TestCase):
             for step in group
             if step["name"] == "evaluate-checkpoints"
         )
-        parameter = (
-            "external-validation-dir"
-            if kind == "classifier"
-            else "external-validation-config"
-        )
-        validation_argument = next(
-            item
-            for item in spec["arguments"]["parameters"]
-            if item["name"] == parameter
-        )
-        self.assertEqual(validation_argument["value"], "none")
-        self.assertIn(
-            "workflow.parameters['" + parameter + "'] != 'none'", step["when"]
-        )
         self.assertIn("evaluation-sets", step["when"])
         self.assertEqual(
             step["withParam"],
@@ -149,15 +135,24 @@ class EvaluationWorkflowTests(unittest.TestCase):
         parent = client.create_run(experiment)
         client.set_terminated(parent.info.run_id)
         # Substitute only cluster paths and run IDs; execute the YAML's actual arguments.
+        counts = {"Alpha": 1, "Beta": 1} if kind == "classifier" else {"Species A": 1}
         replacements = {
             "{{inputs.parameters.mlflow-run-id}}": parent.info.run_id,
             "{{inputs.parameters.checkpoint}}": "checkpoint-1",
-            "{{inputs.parameters.evaluation-sets}}": "[]",
+            "{{inputs.parameters.evaluation-sets}}": json.dumps(
+                [
+                    {
+                        "name": "uat",
+                        "source": {"path": str(inputs / external)},
+                        "sample_count": len(counts),
+                        "class_counts": counts,
+                        "skipped": 0,
+                    }
+                ]
+            ),
             "{{workflow.name}}": "smoke",
-            "{{workflow.parameters." + parameter + "}}": external,
             "/checkpoint/": str(root / "checkpoint") + "/",
             "/work/": str(root / "work") + "/",
-            "/inputs/": str(inputs) + "/",
         }
         command = [*container["command"], *container["args"]]
         evaluation_python = Path(
@@ -178,6 +173,7 @@ class EvaluationWorkflowTests(unittest.TestCase):
             [
                 str(MLOPS / "training" / kind / "src"),
                 str(MLOPS / "training"),
+                str(MLOPS / "datasets"),
                 os.environ.get("PYTHONPATH", ""),
             ]
         )
@@ -187,16 +183,19 @@ class EvaluationWorkflowTests(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
         result = json.loads(process.stdout)
         self.assertEqual(result["checkpoint"], "checkpoint-1")
-        child = client.get_run(result["mlflow_run_id"])
+        self.assertEqual([row["name"] for row in result["sets"]], ["uat"])
+        child = client.get_run(result["sets"][0]["mlflow_run_id"])
         self.assertEqual(child.info.status, "FINISHED")
         self.assertEqual(child.data.tags["mlflow.parentRunId"], parent.info.run_id)
         self.assertEqual(client.get_run(parent.info.run_id).info.status, "FINISHED")
-        reports = root / "work/smoke/evaluation/reports"
+        reports = (
+            root / "work/smoke/evaluation/sets/checkpoint-1/checkpoint/uat/reports"
+        )
         files = [path for path in reports.rglob("*") if path.is_file()]
         self.assertTrue(any(path.suffix == ".png" for path in files))
         self.assertTrue(any(path.suffix == ".json" for path in files))
         if kind == "classifier":
-            self.assertEqual(len(files), 8)
+            self.assertEqual(len(files), 9)
         for path in files:
             artifact = "evaluation/" + path.relative_to(reports).as_posix()
             downloaded = Path(client.download_artifacts(child.info.run_id, artifact))

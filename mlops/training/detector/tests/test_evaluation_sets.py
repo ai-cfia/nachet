@@ -123,10 +123,11 @@ class EvaluationSetTests(unittest.TestCase):
         keys, _ = release_membership(SimpleNamespace(images={1: image}), [{"image_id": 1, "image": "crop"}])
         self.assertIn("possible overlap", overlap_note(keys, set(_file_keys(path)), False))
 
-    def test_named_sets_require_a_training_release_before_opening_files(self):
-        args = SimpleNamespace(evaluation_sets=[{"name": "uat", "path": "/missing"}])
-        with self.assertRaisesRegex(ValueError, "require a pinned training release"):
-            preflight(args, None)
+    def test_preflight_requires_a_release_even_without_evaluation_sets(self):
+        for sets in ([], [{"name": "uat", "path": "/missing"}]):
+            args = SimpleNamespace(evaluation_sets=sets, external="none")
+            with self.subTest(sets=sets), self.assertRaisesRegex(ValueError, "pinned training release"):
+                preflight(args, None)
 
     @patch("evaluation_inputs.release_reader")
     def test_missing_external_input_fails_before_opening_training_data(self, reader):
