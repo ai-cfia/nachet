@@ -61,9 +61,10 @@ export-image=ghcr.io/ai-cfia/nachet-export@sha256:<digest>
 Use the detector trainer repository for detector runs. Training passes both
 references to model release and export when it calls those workflows. For a
 standalone run, enter the same references on the release or export submission
-form. Use a trainer image that supports the tracking inputs in the submitted
-workflow template. With no override, the workflow uses `:main` for the selected
-model kind and for export. Digest pins use `IfNotPresent` to reuse the exact
+form. Use a trainer image that includes `nachet-mlflow-run` and
+`nachet-checkpoints`, along with support for the tracking inputs in the submitted
+template. With no override, the workflow uses `:main` for the selected model
+kind and for export. Digest pins use `IfNotPresent` to reuse the exact
 cached image when available. Tagged references use `Always` to check the
 registry at startup.
 
@@ -132,9 +133,6 @@ uv run --project mlops/utility nachet-checkpoints \
   --mlflow-run-id <parent-run-id> --run-id <training-workflow> \
   stage --checkpoint checkpoint-<step> --destination /tmp/checkpoint-<step>
 ```
-
-Trainer images also expose these commands as `python -m mlflow_run` and
-`python -m checkpoints` for existing workflows.
 
 Saving stays enabled because training needs model weights, optimizer,
 scheduler and RNG state to resume. RAM-backed storage would lose its contents

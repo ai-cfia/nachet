@@ -217,7 +217,7 @@ class CheckpointArchiveTest(unittest.TestCase):
         self.assertEqual(set(archived_checkpoints(self.client, self.run)), {"checkpoint-1", "checkpoint-2"})
         options = self.root / "options.json"
         command = [
-            sys.executable, str(TRAINING / "checkpoints.py"),
+            str(Path(sys.executable).with_name("nachet-checkpoints")),
             "--runs-root", str(self.run.parent), "--run-id", self.run.name,
         ]
         result = subprocess.run(

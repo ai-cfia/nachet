@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING
 import mlflow
 from nachet_utility.checkpoints import archived_checkpoints, list_complete_checkpoints
 from nachet_utility.mlflow_run import TRAINING_WORKFLOW_TAG
-from training_runtime import TRAINING_WORKFLOW_ENV
 from transformers import TrainerCallback
 from transformers.utils import ENV_VARS_TRUE_VALUES
 
@@ -35,7 +34,7 @@ class RecoverCheckpointArchives(TrainerCallback):
             not state.is_world_process_zero
             or "mlflow" not in args.report_to
             or not (
-                os.getenv(TRAINING_WORKFLOW_ENV)
+                os.getenv("NACHET_TRAINING_WORKFLOW")
                 or os.getenv("HF_MLFLOW_LOG_ARTIFACTS", "").upper()
                 in ENV_VARS_TRUE_VALUES
             )
@@ -62,14 +61,14 @@ class RecoverCheckpointArchives(TrainerCallback):
         if (
             state.is_world_process_zero
             and "mlflow" in args.report_to
-            and os.getenv(TRAINING_WORKFLOW_ENV)
+            and os.getenv("NACHET_TRAINING_WORKFLOW")
         ):
             self._archive(Path(args.output_dir) / f"checkpoint-{state.global_step}")
 
     @staticmethod
     def _archive(checkpoint: Path) -> None:
         """Log the checkpoint directory as an MLflow model with its workflow tag."""
-        workflow = os.getenv(TRAINING_WORKFLOW_ENV)
+        workflow = os.getenv("NACHET_TRAINING_WORKFLOW")
         mlflow.pyfunc.log_model(
             name=checkpoint.name,
             artifacts={"model_path": str(checkpoint)},

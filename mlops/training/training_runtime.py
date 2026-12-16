@@ -39,8 +39,6 @@ if TYPE_CHECKING:
     from mlflow import MlflowClient
     from mlflow.entities import Run
 
-TRAINING_WORKFLOW_ENV = "NACHET_TRAINING_WORKFLOW"
-
 
 def resolve_mlflow_resume_checkpoint(
     client: MlflowClient,
@@ -144,7 +142,7 @@ def validate_runtime() -> None:
 @contextlib.contextmanager
 def start_training_run() -> Iterator[None]:
     """Open the workflow's child run, or a nested run for standalone training."""
-    if os.getenv(TRAINING_WORKFLOW_ENV):
+    if os.getenv("NACHET_TRAINING_WORKFLOW"):
         with mlflow.start_run():
             yield
     else:
@@ -157,7 +155,7 @@ def log_training_params(params: Mapping[str, object]) -> None:
     active = mlflow.active_run()
     existing = (
         mlflow.get_run(active.info.run_id).data.params
-        if active is not None and os.getenv(TRAINING_WORKFLOW_ENV)
+        if active is not None and os.getenv("NACHET_TRAINING_WORKFLOW")
         else {}
     )
     new_params = {key: value for key, value in params.items() if key not in existing}
@@ -205,7 +203,7 @@ def _launch_trainer(
     environment = os.environ.copy()
     child_id = child.info.run_id
     environment["MLFLOW_RUN_ID"] = child_id
-    environment[TRAINING_WORKFLOW_ENV] = workflow_name
+    environment["NACHET_TRAINING_WORKFLOW"] = workflow_name
     # The Nachet checkpoint callback adds workflow provenance to each archive.
     environment["HF_MLFLOW_LOG_ARTIFACTS"] = "FALSE"
     environment.pop("MLFLOW_NESTED_RUN", None)

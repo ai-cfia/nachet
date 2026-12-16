@@ -134,7 +134,7 @@ spec:
         image: "{{inputs.parameters.trainer-image}}"
         imagePullPolicy: >-
           {{=inputs.parameters['trainer-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
-        command: [python, -m, checkpoints]
+        command: [nachet-checkpoints]
         args:
           - --run-id
           - "{{inputs.parameters.training-run}}"
@@ -346,7 +346,7 @@ spec:
           image: "{{inputs.parameters.trainer-image}}"
           imagePullPolicy: >-
             {{=inputs.parameters['trainer-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
-          command: [python, -m, checkpoints]
+          command: [nachet-checkpoints]
           args:
             - --run-id
             - "{{inputs.parameters.training-run}}"
@@ -499,7 +499,7 @@ spec:
           image: "{{inputs.parameters.trainer-image}}"
           imagePullPolicy: >-
             {{=inputs.parameters['trainer-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
-          command: [python, -m, checkpoints]
+          command: [nachet-checkpoints]
           args:
             - --run-id
             - "{{inputs.parameters.training-run}}"
