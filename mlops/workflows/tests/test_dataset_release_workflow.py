@@ -59,7 +59,10 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 evaluate, release = steps[-2][0], steps[-1][0]
                 self.assertEqual(evaluate["when"], release["when"])
                 self.assertIn("evaluation-sets", evaluate["when"])
-                for step, key in ((evaluate, "evaluation-sets"), (release, "resolved-evaluation-sets")):
+                for step, key in (
+                    (evaluate, "evaluation-sets"),
+                    (release, "resolved-evaluation-sets"),
+                ):
                     self.assertNotIn("continueOn", step)
                     params = {
                         p["name"]: p["value"] for p in step["arguments"]["parameters"]

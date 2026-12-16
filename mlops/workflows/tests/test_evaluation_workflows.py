@@ -51,7 +51,9 @@ class EvaluationWorkflowTests(unittest.TestCase):
             if item["name"] == parameter
         )
         self.assertEqual(validation_argument["value"], "none")
-        self.assertIn("workflow.parameters['" + parameter + "'] != 'none'", step["when"])
+        self.assertIn(
+            "workflow.parameters['" + parameter + "'] != 'none'", step["when"]
+        )
         self.assertIn("evaluation-sets", step["when"])
         self.assertEqual(
             step["withParam"],

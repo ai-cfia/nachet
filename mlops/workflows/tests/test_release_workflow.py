@@ -69,10 +69,12 @@ class ReleaseWorkflowTest(unittest.TestCase):
             }
         )
 
-        replacements.update({
-            "{{workflow.parameters." + key + "}}": value
-            for key, value in parameters.items()
-        })
+        replacements.update(
+            {
+                "{{workflow.parameters." + key + "}}": value
+                for key, value in parameters.items()
+            }
+        )
 
         def render(value):
             if value in {"/checkpoint", "/inputs", "/exports", "/tmp", "/scratch"}:
@@ -140,7 +142,8 @@ class ReleaseWorkflowTest(unittest.TestCase):
         # fixture to check that their reports remain independent.
         counts = (
             {folder.name: 1 for folder in (inputs / external).iterdir()}
-            if kind == "classifier" else {"Species A": 1}
+            if kind == "classifier"
+            else {"Species A": 1}
         )
         source = {
             "path": str((inputs / external).resolve()),
@@ -148,11 +151,18 @@ class ReleaseWorkflowTest(unittest.TestCase):
         }
         if kind == "detector":
             source["working_directory"] = str(inputs.resolve())
-        values["evaluation-sets"] = json.dumps([
-            {"name": name, "source": source, "sample_count": len(counts),
-             "class_counts": counts, "skipped": 0}
-            for name in ("base", "uat")
-        ])
+        values["evaluation-sets"] = json.dumps(
+            [
+                {
+                    "name": name,
+                    "source": source,
+                    "sample_count": len(counts),
+                    "class_counts": counts,
+                    "skipped": 0,
+                }
+                for name in ("base", "uat")
+            ]
+        )
         result = json.loads(
             self.run_container(templates["evaluate-checkpoint"], values, inputs, env)
         )
@@ -173,7 +183,9 @@ class ReleaseWorkflowTest(unittest.TestCase):
             if named:
                 # Both the model and folders contain a mix of numbered and plain species.
                 model.config.id2label[0] = "01 " + model.config.id2label[0]
-                model.config.label2id = {label: i for i, label in model.config.id2label.items()}
+                model.config.label2id = {
+                    label: i for i, label in model.config.id2label.items()
+                }
                 model.config.save_pretrained(checkpoint)
             processor = ViTImageProcessor(size={"height": 32, "width": 32})
             for label in model.config.id2label.values():
@@ -300,7 +312,9 @@ class ReleaseWorkflowTest(unittest.TestCase):
             staged.read_bytes(), (checkpoint / "model.safetensors").read_bytes()
         )
         if named:
-            candidates = self.evaluate_named_candidates(parameters, trainer_env, inputs, external)
+            candidates = self.evaluate_named_candidates(
+                parameters, trainer_env, inputs, external
+            )
         self.run_container(
             self.export_templates["export"], parameters, MLOPS / "export", export_env
         )
@@ -367,7 +381,9 @@ class ReleaseWorkflowTest(unittest.TestCase):
                 for record in records:
                     self.assertEqual(record["source"]["path"], external)
                     self.assertNotIn("working_directory", record["source"])
-                    self.assertIn("Overlap could not be fully checked.", record["overlap_note"])
+                    self.assertIn(
+                        "Overlap could not be fully checked.", record["overlap_note"]
+                    )
                     self.assertTrue(record["scores"])
                     self.assertTrue(record["class_counts"])
                 for row in result["sets"]:
@@ -437,15 +453,22 @@ class ReleaseWorkflowTest(unittest.TestCase):
             if named:
                 reports = self.root / "tmp/release/evaluation"
                 self.assertEqual(
-                    json.loads((reports / "checkpoint-results.json").read_text()), candidates
+                    json.loads((reports / "checkpoint-results.json").read_text()),
+                    candidates,
                 )
-                for variant in (["browser"] if browser else ["fp32", "int8"]):
-                    metrics = json.loads((reports / f"{variant}-metrics.json").read_text())
-                    self.assertEqual([r["name"] for r in metrics["sets"]], ["base", "uat"])
+                for variant in ["browser"] if browser else ["fp32", "int8"]:
+                    metrics = json.loads(
+                        (reports / f"{variant}-metrics.json").read_text()
+                    )
+                    self.assertEqual(
+                        [r["name"] for r in metrics["sets"]], ["base", "uat"]
+                    )
 
     def test_human_gates_and_token_are_kept_at_their_boundaries(self):
         selected = self.templates["release-selected"]["steps"]
-        review = {p["name"]: p["value"] for p in selected[0][0]["arguments"]["parameters"]}
+        review = {
+            p["name"]: p["value"] for p in selected[0][0]["arguments"]["parameters"]
+        }
         self.assertEqual(review["results"], "{{inputs.parameters.checkpoint-results}}")
         self.assertIn("!= 'none'", selected[-1][0]["when"])
         release = self.templates["release-model"]["steps"]
@@ -454,7 +477,10 @@ class ReleaseWorkflowTest(unittest.TestCase):
             for index, group in enumerate(release)
             if group[0].get("template") == "publication-review"
         )
-        scores = {p["name"]: p["value"] for p in release[approval][0]["arguments"]["parameters"]}
+        scores = {
+            p["name"]: p["value"]
+            for p in release[approval][0]["arguments"]["parameters"]
+        }
         for variant in ("fp32", "int8", "browser"):
             self.assertIn(f"evaluate-{variant}", scores[f"{variant}-results"])
         for index, group in enumerate(release):
