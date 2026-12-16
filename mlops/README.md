@@ -61,12 +61,11 @@ export-image=ghcr.io/ai-cfia/nachet-export@sha256:<digest>
 Use the detector trainer repository for detector runs. Training passes both
 references to model release and export when it calls those workflows. For a
 standalone run, enter the same references on the release or export submission
-form. Use a trainer image that includes `nachet-mlflow-run` and
-`nachet-checkpoints`, along with support for the tracking inputs in the submitted
-template. With no override, the workflow uses `:main` for the selected model
-kind and for export. Digest pins use `IfNotPresent` to reuse the exact
-cached image when available. Tagged references use `Always` to check the
-registry at startup.
+form. Use a trainer image that includes the `nachet_utility` package and
+supports the tracking inputs in the submitted template. With no override, the
+workflow uses `:main` for the selected model kind and for export. Digest pins
+use `IfNotPresent` to reuse the exact cached image when available. Tagged
+references use `Always` to check the registry at startup.
 
 ## MLflow tracking and resume
 
