@@ -320,9 +320,7 @@ async def draft(tmp_path, monkeypatch):
             name="reviewed-seeds",
             version="v1",
             author="reviewer",
-            conversion=ConversionRecipe(
-                code_revision="png-v1", settings={"mode": "RGB"}
-            ),
+            conversion=ConversionRecipe(code_revision="png-v1"),
         )
     )
     try:
@@ -520,7 +518,7 @@ async def test_prepare_release_creates_draft_and_exports_verified_labels(
         name="new-release",
         version="v1",
         author="reviewer",
-        conversion=ConversionRecipe(code_revision="png-v2", settings={"mode": "RGB"}),
+        conversion=ConversionRecipe(code_revision="png-v2"),
     )
 
     spec = await draft.prepare_fiftyone_release(
@@ -574,7 +572,7 @@ async def test_prepare_release_validates_fiftyone_before_creating_draft(
         name="uncreated",
         version="v1",
         author="reviewer",
-        conversion=ConversionRecipe(code_revision="png-v2", settings={}),
+        conversion=ConversionRecipe(code_revision="png-v2"),
     )
     monkeypatch.delenv("FIFTYONE_DATABASE_URI", raising=False)
 
@@ -623,7 +621,7 @@ async def test_offline_preparation_reads_database_and_generates_json_on_request(
     args = export_args("--coco", str(labels))
     spec = await execute(args)
     assert spec.author == "reviewer"
-    assert spec.conversion.settings == {"mode": "RGB"}
+    assert spec.conversion.code_revision == "png-v1"
     assert spec.coco == remap_coco(coco, members)
     assert not (tmp_path / "release").exists()
     generated = await draft.export_json("reviewed-seeds", "v1", "spec")
@@ -732,9 +730,7 @@ async def test_migrated_export_publishes_database_membership_and_crop_lineage(
             name="reviewed-seeds",
             version="v2",
             author="reviewer",
-            conversion=ConversionRecipe(
-                code_revision="png-v1", settings={"mode": "RGB"}
-            ),
+            conversion=ConversionRecipe(code_revision="png-v1"),
             generate_crops=True,
         )
     )

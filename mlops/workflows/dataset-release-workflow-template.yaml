@@ -42,9 +42,6 @@ spec:
       - name: conversion-revision
         value: ""
         description: PNG preparation revision; required when exporting from FiftyOne.
-      - name: conversion-settings
-        value: "{}"
-        description: PNG conversion settings as a JSON object.
       - name: generate-crops
         value: "false"
         description: Generate classifier crops; false creates a detector-only release.
@@ -78,8 +75,6 @@ spec:
             default: ""
           - name: conversion-revision
             default: ""
-          - name: conversion-settings
-            default: "{}"
           - name: generate-crops
             default: "false"
       steps:
@@ -106,8 +101,6 @@ spec:
                   value: "{{inputs.parameters.author}}"
                 - name: conversion-revision
                   value: "{{inputs.parameters.conversion-revision}}"
-                - name: conversion-settings
-                  value: "{{inputs.parameters.conversion-settings}}"
                 - name: generate-crops
                   value: "{{inputs.parameters.generate-crops}}"
         - - name: publish
@@ -162,7 +155,6 @@ spec:
           - name: fiftyone-credentials-secret
           - name: author
           - name: conversion-revision
-          - name: conversion-settings
           - name: generate-crops
       container:
         image: "{{workflow.parameters.image}}"
@@ -182,8 +174,6 @@ spec:
           - "{{inputs.parameters.author}}"
           - --conversion-revision
           - "{{inputs.parameters.conversion-revision}}"
-          - --settings-json
-          - "{{inputs.parameters.conversion-settings}}"
           - --generate-crops
           - "{{inputs.parameters.generate-crops}}"
         envFrom:

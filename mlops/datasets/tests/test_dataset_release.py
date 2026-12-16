@@ -131,10 +131,7 @@ def specification(storage, version="v1", crops=True):
             "name": "reviewed-seeds",
             "version": version,
             "author": "reviewer",
-            "conversion": {
-                "code_revision": "png-converter-abc123",
-                "settings": {"mode": "RGB"},
-            },
+            "conversion": {"code_revision": "png-converter-abc123"},
             "generate_crops": crops,
             "coco": {
                 "images": images,
@@ -709,8 +706,6 @@ def test_prepare_cli_accepts_workflow_creation_metadata():
             "reviewer",
             "--conversion-revision",
             "converter-v1",
-            "--settings-json",
-            '{"color":"RGB","depth":16}',
             "--generate-crops",
             "false",
         ]
@@ -718,7 +713,7 @@ def test_prepare_cli_accepts_workflow_creation_metadata():
 
     assert args.fiftyone_dataset_name == "review-dataset"
     assert args.label_field == "boxes_verified"
-    assert args.settings_json == '{"color":"RGB","depth":16}'
+    assert args.conversion_revision == "converter-v1"
     assert args.generate_crops is False
 
 
@@ -746,8 +741,6 @@ def test_prepare_cli_rejects_blank_required_metadata(option, value, capsys):
         "reviewer",
         "--conversion-revision",
         "png-v1",
-        "--settings-json",
-        "{}",
         "--generate-crops",
         "false",
     ]
@@ -815,10 +808,6 @@ async def test_cli_creates_entities_and_exports_without_blob_credentials(
                 "reviewer",
                 "--conversion-revision",
                 "png-v1",
-                "--setting",
-                "mode=RGB",
-                "--setting",
-                "compression=6",
             ]
         )
     )
@@ -849,10 +838,7 @@ async def test_cli_creates_entities_and_exports_without_blob_credentials(
             ["--container", "datasets", "export", "from-cli", "v1", "metadata"]
         )
     )
-    assert metadata["conversion"] == {
-        "code_revision": "png-v1",
-        "settings": {"mode": "RGB", "compression": 6},
-    }
+    assert metadata["conversion"] == {"code_revision": "png-v1"}
     output = tmp_path / "membership.json"
     args = cli.parse_args(
         [
@@ -875,9 +861,7 @@ async def test_cli_creates_entities_and_exports_without_blob_credentials(
 
 
 @pytest.mark.asyncio
-async def test_cli_prepares_release_from_json_conversion_settings(
-    release_env, monkeypatch
-):
+async def test_cli_prepares_release_from_conversion_revision(release_env, monkeypatch):
     _, storage, sessions = release_env
     monkeypatch.setenv("DATASET_DATABASE_URL", str(sessions.kw["bind"].url))
     spec = specification(storage, crops=False)
@@ -898,8 +882,6 @@ async def test_cli_prepares_release_from_json_conversion_settings(
             "reviewer",
             "--conversion-revision",
             "png-converter-abc123",
-            "--settings-json",
-            '{"mode":"RGB"}',
             "--generate-crops",
             "false",
         ]
@@ -915,7 +897,7 @@ async def test_cli_prepares_release_from_json_conversion_settings(
         "annotations": 3,
     }
     metadata = prepare.await_args.args[0]
-    assert metadata.conversion.settings == {"mode": "RGB"}
+    assert metadata.conversion.code_revision == "png-converter-abc123"
     assert metadata.generate_crops is False
     assert prepare.await_args.kwargs == {
         "dataset_name": "review-dataset",
@@ -945,6 +927,8 @@ async def test_cli_publishes_database_release_and_exports_manifest(
         )
     )
     assert sha256(canonical_json(document)) == result["dataset_manifest_sha256"]
+    assert document["schema_version"] == 2
+    assert "settings" not in document["conversion"]
     assert storage.close.call_count == 2
 
 
@@ -1060,6 +1044,7 @@ async def test_migration_matches_orm_and_downgrades(tmp_path):
     for filename in (
         "a895d501ea01_dataset_releases.py",
         "c83f26d5ea02_database_release_inputs.py",
+        "4d7f0f3a5e21_remove_conversion_settings.py",
     ):
         migration = Path(__file__).parents[1] / "migrations/versions" / filename
         spec = importlib.util.spec_from_file_location(filename, migration)
@@ -1089,6 +1074,7 @@ async def test_migration_matches_orm_and_downgrades(tmp_path):
                 )
             )
             migrations[1].upgrade()
+            migrations[2].upgrade()
         assert compare_metadata(context, Base.metadata) == []
         row = connection.execute(select(DatasetRelease.__table__)).mappings().one()
         assert row["id"] == release_id
@@ -1114,6 +1100,7 @@ async def test_migration_matches_orm_and_downgrades(tmp_path):
             DatasetRelease.__table__.update().values(database_backed=False)
         )
         with Operations.context(context):
+            migrations[2].downgrade()
             migrations[1].downgrade()
         restored = Table("dataset_release", MetaData(), autoload_with=connection)
         assert connection.execute(select(restored.c.id)).scalar_one() == release_id.hex
@@ -1203,7 +1190,7 @@ def test_standalone_migration_and_imports_do_not_use_backend(tmp_path, monkeypat
         }
         assert connection.execute(
             "select version_num from dataset_release_version"
-        ).fetchone() == ("c83f26d5ea02",)
+        ).fetchone() == ("4d7f0f3a5e21",)
     result = subprocess.run(
         [
             sys.executable,

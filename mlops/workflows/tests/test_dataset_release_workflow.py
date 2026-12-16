@@ -204,8 +204,8 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(
             parameters["fiftyone-credentials-secret"], "nachet-preparation-cold-s3"
         )
-        self.assertEqual(parameters["conversion-settings"], "{}")
         self.assertEqual(parameters["generate-crops"], "false")
+        self.assertNotIn("conversion-settings", parameters)
         generate_crops = next(
             item
             for item in self.release["arguments"]["parameters"]
@@ -224,7 +224,6 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
             "fiftyone-credentials-secret",
             "author",
             "conversion-revision",
-            "conversion-settings",
             "generate-crops",
             "source-mode",
         ):
@@ -242,6 +241,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
             ["python", "-m", "dataset_release"],
         )
         self.assertIn("prepare", exporter["args"])
+        self.assertNotIn("--settings-json", exporter["args"])
         self.assertEqual(
             exporter["args"][exporter["args"].index("--generate-crops") + 1],
             "{{inputs.parameters.generate-crops}}",

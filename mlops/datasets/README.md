@@ -47,7 +47,7 @@ FiftyOne integration tests; without it, those tests skip.
 
 | Entity | Stored information |
 | --- | --- |
-| `dataset_release` | Name/version, author, description, dates, previous version, PNG conversion revision/settings, crop option/recipe, reviewed COCO categories/annotations and extra attributes, statistics, status and checksums. |
+| `dataset_release` | Name/version, author, description, dates, previous version, PNG conversion revision, crop option/recipe, reviewed COCO categories/annotations and extra attributes, statistics, status and checksums. |
 | `dataset_membership` | Release reference, image order and COCO ID, exact exported filename, PNG SHA-256, dimensions, split, sources, extra image attributes and verified byte size. |
 | `dataset_crop` | Release reference, annotation ID, output order, pixel rectangle, crop SHA-256 and byte size. Image, category and split are derived from reviewed labels and membership. |
 
@@ -134,16 +134,15 @@ Register metadata once in the database, using CLI options or
 uv run python -m dataset_release --container training-datasets \
   create reviewed-seeds v1 --author reviewer \
   --conversion-revision <image-preparation-revision> \
-  --setting format=PNG --setting mode=RGB \
   --description "Reviewed seed images" --dataset-cutoff-date 2026-11-02
 ```
 
-`--setting KEY=VALUE` accepts a JSON value or plain text. Record the actual
-revision/settings used to prepare the PNGs. Optional `--previous-version` records
-a prior-version reference. `--generate-crops` enables classification crops at
-publication. Without it, the release remains detector-only. A classifier-ready
-release must generate crops. Creation reserves a unique name and version with
-status `draft`. There is no metadata JSON input or template to keep in sync.
+Record the revision used to prepare the PNGs. Optional `--previous-version`
+records a prior-version reference. `--generate-crops` enables classification
+crops at publication. Without it, the release remains detector-only. A
+classifier-ready release must generate crops. Creation reserves a unique name
+and version with status `draft`. There is no metadata JSON input or template to
+keep in sync.
 
 Each release needs explicit `train`, `validation` or `test` membership before
 export. Curators can assign it in the FiftyOne dataset-utilities workflow before
@@ -281,7 +280,7 @@ uv run --project mlops/datasets --no-sync python \
   prepare reviewed-seeds v1 \
   --fiftyone-dataset-name seeds --label-field boxes_sam3 \
   --author reviewer --conversion-revision png-converter-v1 \
-  --settings-json '{"mode":"RGB"}' --generate-crops true
+  --generate-crops true
 ```
 
 The preparation command keeps detections in `boxes_sam3`
@@ -504,8 +503,8 @@ compatibility, live PostgreSQL deployment, GPU training quality or throughput.
 `../workflows/dataset-release-workflow-template.yaml` defines
 `nachet-dataset-release`. Its default `source-mode=fiftyone` runs one
 `prepare-release` pod, followed by the existing publish and validate pods.
-Supply `fiftyone-dataset-name`, `label-set-name`, `author`,
-`conversion-revision`, and `conversion-settings` (a JSON object). The
+Supply `fiftyone-dataset-name`, `label-set-name`, `author`, and
+`conversion-revision`. The
 preparation operation validates the complete request, exports only `verified`
 detections from the named field using `image_sha256`, and records a matching SQL
 draft internally before publication. The FiftyOne dataset name is independent
@@ -601,7 +600,6 @@ argo submit --namespace argo-workflows \
   --parameter label-set-name=boxes_combined \
   --parameter author=reviewer \
   --parameter conversion-revision="$CODE_REVISION" \
-  --parameter 'conversion-settings={"mode":"RGB"}' \
   --parameter generate-crops=true
 
 argo submit --namespace argo-workflows \

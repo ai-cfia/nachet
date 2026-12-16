@@ -113,8 +113,6 @@ def test_prepare_cli_reports_actionable_fiftyone_error_without_uri(monkeypatch):
                 "reviewer",
                 "--conversion-revision",
                 "png-v1",
-                "--settings-json",
-                "{}",
                 "--generate-crops",
                 "false",
             ]

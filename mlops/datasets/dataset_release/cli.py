@@ -33,12 +33,6 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     create.add_argument("version")
     create.add_argument("--author", required=True)
     create.add_argument("--conversion-revision", required=True)
-    create.add_argument(
-        "--setting",
-        action="append",
-        default=[],
-        help="PNG conversion setting KEY=VALUE (JSON or plain text)",
-    )
     create.add_argument("--description")
     create.add_argument("--dataset-cutoff-date")
     create.add_argument("--previous-version")
@@ -52,7 +46,6 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     prepare.add_argument("--label-field", required=True, type=_nonempty)
     prepare.add_argument("--author", required=True, type=_nonempty)
     prepare.add_argument("--conversion-revision", required=True, type=_nonempty)
-    prepare.add_argument("--settings-json", required=True)
     prepare.add_argument("--description")
     prepare.add_argument("--dataset-cutoff-date")
     prepare.add_argument("--previous-version")
@@ -111,33 +104,6 @@ def _nonempty(value: str) -> str:
     return value
 
 
-def _settings_from_pairs(values: Sequence[str]) -> dict:
-    """Parse repeatable KEY=VALUE conversion settings."""
-    settings = {}
-    for setting in values:
-        key, separator, value = setting.partition("=")
-        if not separator or not key or key in settings:
-            raise ConfigurationError("Each --setting must have a unique KEY=VALUE")
-        try:
-            settings[key] = json.loads(value)
-        except json.JSONDecodeError:
-            settings[key] = value
-    return settings
-
-
-def _settings_from_json(value: str) -> dict:
-    """Parse conversion settings supplied as one JSON object."""
-    try:
-        settings = json.loads(value)
-    except json.JSONDecodeError:
-        raise ConfigurationError("--settings-json must be a JSON object") from None
-    if not isinstance(settings, dict) or not all(
-        isinstance(key, str) for key in settings
-    ):
-        raise ConfigurationError("--settings-json must be a JSON object")
-    return settings
-
-
 async def run_dataset_release_command(args: argparse.Namespace) -> dict | list:
     """Run the selected release command and return its JSON-compatible result.
 
@@ -158,19 +124,11 @@ async def run_dataset_release_command(args: argparse.Namespace) -> dict | list:
             storage, async_sessionmaker(engine), args.container
         )
         if args.action in ("create", "prepare"):
-            conversion_settings = (
-                _settings_from_pairs(args.setting)
-                if args.action == "create"
-                else _settings_from_json(args.settings_json)
-            )
             metadata = ReleaseDefinition(
                 name=args.name,
                 version=args.version,
                 author=args.author,
-                conversion=ConversionRecipe(
-                    code_revision=args.conversion_revision,
-                    settings=conversion_settings,
-                ),
+                conversion=ConversionRecipe(code_revision=args.conversion_revision),
                 description=args.description,
                 dataset_cutoff_date=args.dataset_cutoff_date,
                 previous_version=args.previous_version,

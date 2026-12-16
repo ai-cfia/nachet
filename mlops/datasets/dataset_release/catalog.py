@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
 
 def definition(row: DatasetRelease) -> ReleaseDefinition:
-    """Reconstruct release metadata and conversion settings from a catalog row."""
+    """Reconstruct release metadata from a catalog row."""
     return ReleaseDefinition(
         name=row.name,
         version=row.version,
@@ -39,9 +39,7 @@ def definition(row: DatasetRelease) -> ReleaseDefinition:
         description=row.description,
         dataset_cutoff_date=row.dataset_cutoff_date,
         previous_version=row.previous_version,
-        conversion=ConversionRecipe(
-            code_revision=row.conversion_revision, settings=row.conversion_settings
-        ),
+        conversion=ConversionRecipe(code_revision=row.conversion_revision),
         generate_crops=row.generate_crops,
     )
 
@@ -57,7 +55,6 @@ def new_release(value: ReleaseDefinition, container: str) -> DatasetRelease:
         dataset_cutoff_date=value.dataset_cutoff_date,
         previous_version=value.previous_version,
         conversion_revision=value.conversion.code_revision,
-        conversion_settings=value.conversion.settings,
         generate_crops=value.generate_crops,
         container=container,
         date_created=datetime.now(UTC),

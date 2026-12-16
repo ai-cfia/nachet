@@ -173,7 +173,6 @@ class ReviewedCoco(BaseModel):
 
 class ConversionRecipe(ContractModel):
     code_revision: str = Field(min_length=1)
-    settings: dict[str, Any]
 
 
 class DatasetDescription(ContractModel):
@@ -192,17 +191,12 @@ class ImageMembership(ContractModel):
 
 
 class ReleaseDefinition(DatasetDescription):
-    schema_version: Literal[1] = 1
+    schema_version: Literal[2] = 2
     name: ReleaseName
     version: ReleaseName
     author: str = Field(min_length=1)
     conversion: ConversionRecipe
     generate_crops: StrictBool = False
-
-    @model_validator(mode="after")
-    def validate_settings(self) -> ReleaseDefinition:
-        canonical_json(self.conversion.settings)
-        return self
 
 
 class ReleaseSpec(ReleaseDefinition):
@@ -269,7 +263,7 @@ class CropReference(ContractModel):
 
 
 class ReleaseManifest(ReleaseMetadata):
-    schema_version: Literal[1] = 1
+    schema_version: Literal[2] = 2
     release_id: UUID
     name: ReleaseName
     version: ReleaseName

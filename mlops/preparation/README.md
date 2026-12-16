@@ -420,11 +420,11 @@ leftover only after confirming its job has stopped; keep review datasets.
 To create and publish a release from this review dataset, submit
 `nachet-dataset-release` with `fiftyone-dataset-name` set to the persistent
 dataset name and `label-set-name` set to the reviewed `boxes_YYYYMMDD` field.
-Use `author`, `conversion-revision`, and a JSON `conversion-settings` value to
-record the PNG preparation metadata. The workflow exports only detections
-tagged `verified`; assign explicit splits before submission. Use
-`source-mode=publish-only` for retries of an already-prepared or published
-release; draft creation is internal to FiftyOne preparation.
+Use `author` and `conversion-revision` to identify the PNG preparation code.
+The release manifest does not accept or record conversion settings. The workflow
+exports only detections tagged `verified`; assign explicit splits before
+submission. Use `source-mode=publish-only` for retries of an already-prepared or
+published release; draft creation is internal to FiftyOne preparation.
 
 ## Post-registration dataset curation
 
