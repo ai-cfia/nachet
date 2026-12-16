@@ -142,22 +142,21 @@ def load_training_release(
     release = ReleaseInput(**json.loads(value))
     reader = asyncio.run(_open_release(release, verify_media=False))
     dataset = DatasetDict()
-    splits = training_splits(reader, kind)
-    if splits["validation"] == "validation":
-        logging.getLogger(__name__).warning(
-            "Release %s/%s has no %s Test samples. Using Validation during training. "
-            "Use a separate dataset for checkpoint evaluation.",
-            release.name,
-            release.version,
-            kind,
-        )
-    for trainer_split, release_split in splits.items():
-        rows = list(_split_rows(reader, kind, release_split))
-        dataset[trainer_split] = Dataset.from_list(rows)
-        if kind == "classifier":
-            dataset[trainer_split] = dataset[trainer_split].cast_column(
-                "label", ClassLabel(names=list(reader.categories.values()))
-            )
+    try:
+        for trainer_split, release_split in TRAINING_SPLITS.items():
+            rows = list(_split_rows(reader, kind, release_split))
+            if not rows:
+                raise ValueError(
+                    f"Release has no {kind} samples in the {release_split} split"
+                )
+            dataset[trainer_split] = Dataset.from_list(rows)
+            if kind == "classifier":
+                dataset[trainer_split] = dataset[trainer_split].cast_column(
+                    "label", ClassLabel(names=list(reader.categories.values()))
+                )
+    except Exception:
+        reader.controller.storage.close()
+        raise
     return dataset, reader
 
 
