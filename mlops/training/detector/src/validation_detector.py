@@ -360,7 +360,7 @@ class ValidationResults:
 # =============================================================================
 
 
-def load_source(source, include_classes, name):
+def load_source(source, include_classes):
     """Keep the validation loader and its preflight on the same COCO options."""
     with open(source.json_path) as file:
         coco = json.load(file)
@@ -370,7 +370,6 @@ def load_source(source, include_classes, name):
         train_val_split=1.0,
         # Keep species labels for reports even for a single-category model.
         single_category=False,
-        single_category_name=name,
         reject_list_path=source.reject_list,
         include_classes=include_classes,
         fail_on_missing_images=True,
@@ -829,45 +828,22 @@ class DetectorValidator:
         if include_classes:
             print(f"Filtering to {len(include_classes)} classes")
 
-        # Use the loader's case-insensitive filter; keep original names for reports.
-        include_classes_lower = (
-            {name.lower() for name in include_classes}
-            if include_classes is not None
-            else None
-        )
-        all_category_names = set()
-        for source in sources:
-            with open(source.json_path) as f:
-                if str(source.json_path).endswith((".yaml", ".yml")):
-                    coco = yaml.safe_load(f)
-                else:
-                    coco = json.load(f)
-            for cat in coco["categories"]:
-                cat_name = cat["name"]
-                # Apply include_classes filter if specified
-                if (
-                    include_classes_lower is None
-                    or cat_name.lower() in include_classes_lower
-                ):
-                    all_category_names.add(cat_name)
-
-        # Build unified category mapping: name -> unified_id
-        sorted_names = sorted(all_category_names)
-        unified_name_to_id = {name: idx for idx, name in enumerate(sorted_names)}
-        unified_categories = {idx: name for idx, name in enumerate(sorted_names)}
-
-        # Load datasets from each source with category remapping
-        all_datasets = []
-
+        # Use the filtered categories returned by the loader instead of reading
+        # every annotation file again to discover the species names.
+        loaded = []
         for idx, source in enumerate(sources):
             print(f"\nSource {idx + 1}: {source.images_dir}")
-            ds, source_cats, _ = load_source(source, include_classes, single_category_name)
+            ds, categories, _ = load_source(source, include_classes)
             print(f"  Loaded {len(ds)} images")
+            loaded.append((ds, categories))
 
-            # Build remapping from source category IDs to unified IDs
-            source_id_to_unified = {}
-            for source_id, cat_name in source_cats.items():
-                source_id_to_unified[source_id] = unified_name_to_id[cat_name]
+        names = sorted({name for _, categories in loaded for name in categories.values()})
+        unified_name_to_id = {name: idx for idx, name in enumerate(names)}
+        all_datasets = []
+        for ds, categories in loaded:
+            source_id_to_unified = {
+                idx: unified_name_to_id[name] for idx, name in categories.items()
+            }
 
             # Source IDs can refer to different species in each dataset.
             def remap_categories(example):
@@ -887,7 +863,7 @@ class DetectorValidator:
         else:
             self._dataset = all_datasets[0]
 
-        self._categories = unified_categories
+        self._categories = dict(enumerate(names))
         print(f"\nTotal images: {len(self._dataset)}")
         print(
             f"Categories ({len(self._categories)}): {list(self._categories.values())[:5]}..."

@@ -55,7 +55,6 @@ class EvaluationSetTests(unittest.TestCase):
     @patch("dataset_release.training._open_release")
     def test_validation_reuses_the_training_reader_even_on_failure(self, open_release):
         reader = open_release.return_value = Mock(categories={0: "Avena"})
-        reader.registration.training_reference.return_value = {}
         reader.images = {1: SimpleNamespace(file_name="parent.png", sources=[])}
         reader.classifier_index.side_effect = lambda split: iter(
             [] if split == "validation" else [{"image_id": 1, "image": "crop.png"}]
@@ -65,6 +64,7 @@ class EvaluationSetTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "base.*No Validation"):
             preflight(args, ReleaseInput(**PIN))
         open_release.assert_awaited_once()
+        reader.registration.training_reference.assert_not_called()
         reader.controller.storage.close.assert_called_once()
 
     @patch("dataset_release.training._open_release")
@@ -72,7 +72,6 @@ class EvaluationSetTests(unittest.TestCase):
         from PIL import Image
 
         reader = open_release.return_value = Mock(categories={0: "seed"})
-        reader.registration.training_reference.return_value = {}
         reader.images = {1: SimpleNamespace(file_name="parent.png", sources=[])}
         reader.detector_index.side_effect = lambda split: iter([
             {"image_id": 1, "image": "parent.png", "objects": {"bbox": [[0, 0, 1, 1]]}}
@@ -129,7 +128,7 @@ class EvaluationSetTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "require a pinned training release"):
             preflight(args, None)
 
-    @patch("evaluation_inputs.training_reader")
+    @patch("evaluation_inputs.release_reader")
     def test_missing_external_input_fails_before_opening_training_data(self, reader):
         for kind in ("classifier", "detector"):
             args = SimpleNamespace(kind=kind, external="/missing/uat", evaluation_sets=[])
@@ -138,7 +137,7 @@ class EvaluationSetTests(unittest.TestCase):
                     preflight(args, release)
         reader.assert_not_called()
 
-    @patch("evaluation_inputs.training_reader")
+    @patch("evaluation_inputs.release_reader")
     def test_invalid_selection_never_opens_a_dataset(self, reader):
         args = SimpleNamespace(kind="detector", external="none")
         valid = {"name": "base", "release": PIN}
@@ -163,5 +162,5 @@ class EvaluationSetTests(unittest.TestCase):
         reader = SimpleNamespace(images={1: image})
         rows = [{"image_id": 1, "image": "crop"}]
         keys, complete = release_membership(reader, rows)
-        self.assertTrue({("source", "a"), ("file", "parent"), ("file", "crop")} <= keys)
+        self.assertLessEqual({("source", "a"), ("file", "parent"), ("file", "crop")}, keys)
         self.assertFalse(complete)

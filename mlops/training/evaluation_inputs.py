@@ -11,13 +11,13 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from dataset_release.training import (
+    TRAINING_SPLITS,
     ReleaseInput,
     add_release_arguments,
+    check_training_splits,
+    release_reader,
     split_rows,
-    training_reader,
-    training_splits,
     validation_data,
-    validation_reader,
 )
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
@@ -35,8 +35,9 @@ def release_membership(reader, rows):
     for row in rows:
         image = reader.images[row["image_id"]]
         for key in (image.file_name, row["image"]):
-            keys.add(("file", Path(key).name))
-            keys.add(("filename", Path(key).name))
+            name = Path(key).name
+            keys.add(("file", name))
+            keys.add(("filename", name))
         keys.update(source_identities(image.sources))
         if not image.sources or any(not s.specimen_group for s in image.sources):
             complete = False
@@ -78,12 +79,13 @@ def external_identities(entries):
     # External COCO files may use a different provenance schema.
     from dataset_release.contract import Source
 
-    if isinstance(entries, list):
-        for entry in entries:
-            try:
-                yield from source_identities([Source.model_validate(entry)])
-            except ValidationError:
-                continue
+    if not isinstance(entries, list):
+        return
+    for entry in entries:
+        try:
+            yield from source_identities([Source.model_validate(entry)])
+        except ValidationError:
+            continue
 
 
 def detector_info(config, model_labels):
@@ -93,11 +95,11 @@ def detector_info(config, model_labels):
         load_validation_config,
     )
 
-    sources, include, single, name = load_validation_config(config)
+    sources, include, single, _ = load_validation_config(config)
     counts, keys = Counter(), set()
     count = total = 0
     for source in sources:
-        data, categories, images = load_source(source, include, name)
+        data, categories, images = load_source(source, include)
         total += len(images)
         by_id = {image["id"]: image for image in images}
         for row in external_rows(data):
@@ -172,7 +174,9 @@ async def verify_media(reader, keys):
 def evaluation_info(kind, source, labels, *, reader=None):
     model_labels = {v: i for i, v in enumerate(labels)}
     if "release" in source:
-        context = nullcontext(reader) if reader is not None else validation_reader(source["release"])
+        context = nullcontext(reader) if reader is not None else release_reader(
+            ReleaseInput(**source["release"]), verify_media=False
+        )
         with context as selected:
             data, categories = validation_data(selected, kind)
             # Training preflight already verified every file on its reader.
@@ -237,15 +241,19 @@ def preflight(args, release):
         return []
 
     results = []
-    with training_reader(release, args.kind, verify_media=True) as (reader, _):
+    with release_reader(release, verify_media=True) as reader:
+        check_training_splits(reader, args.kind)
         if not sources:
             return []
         labels = list(reader.categories.values())
-        splits = training_splits(reader, args.kind).values()
-        rows = (row for split in splits for row in split_rows(reader, args.kind, split))
+        rows = (
+            row for split in TRAINING_SPLITS.values()
+            for row in split_rows(reader, args.kind, split)
+        )
         training, known = release_membership(reader, rows)
+        training_pin = asdict(release)
         for name, source in sources.items():
-            same_release = source.get("release") == asdict(release)
+            same_release = source.get("release") == training_pin
             try:
                 info = evaluation_info(args.kind, source, labels, reader=reader if same_release else None)
             except Exception as exc:
