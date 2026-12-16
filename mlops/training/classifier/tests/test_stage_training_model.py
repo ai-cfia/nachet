@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from stage_training_model import base_model_directory, training_model_directory
-from training_release import main as verify_release
+from dataset_release.training import main as verify_release
 
 
 class StageTrainingModelTests(unittest.TestCase):
@@ -122,7 +122,7 @@ class StageTrainingModelTests(unittest.TestCase):
 
     def test_dataset_verifier_needs_no_model(self):
         args = [
-            "training_release",
+            "dataset_release.training",
             "--kind",
             "classifier",
             "--dataset-name",
@@ -136,7 +136,7 @@ class StageTrainingModelTests(unittest.TestCase):
         ]
         with (
             patch("sys.argv", args),
-            patch("training_release.check_training_release") as check_release,
+            patch("dataset_release.training.check_training_release") as check_release,
         ):
             verify_release()
         release, kind = check_release.call_args.args

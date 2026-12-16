@@ -1,23 +1,27 @@
-"""Verify a pinned dataset release and stream its media into training batches."""
+"""Adapt a pinned release for Hugging Face training and checkpoint evaluation."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import os
-from argparse import ArgumentParser
+from argparse import ArgumentParser, Namespace
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from io import BytesIO
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
-if TYPE_CHECKING:
-    from argparse import Namespace
+from datasets import ClassLabel, Dataset, DatasetDict
+from PIL import Image
+from pydantic import TypeAdapter
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
-    from dataset_release.contract import Split
-    from dataset_release.reader import ReleasedDataset
-    from datasets import DatasetDict
-
+from .contract import SHA256, ReleaseName, Split
+from .reader import ReleasedDataset
+from .registry import registry_engine
+from .release import DatasetController
+from .settings import Settings
+from .storage import BlobStorageAdapter
 
 TrainingKind = Literal["detector", "classifier"]
 # The trainer calls its progress dataset "validation". Released Validation stays held out.
@@ -49,9 +53,6 @@ class ReleaseInput:
         )
 
     def __post_init__(self) -> None:
-        from dataset_release.contract import SHA256, ReleaseName
-        from pydantic import TypeAdapter
-
         for value in (self.name, self.version):
             TypeAdapter(ReleaseName).validate_python(value)
         TypeAdapter(SHA256).validate_python(self.manifest_sha256)
@@ -82,13 +83,6 @@ def add_release_arguments(parser: ArgumentParser) -> None:
 
 
 async def _open_release(release: ReleaseInput, verify_media: bool) -> ReleasedDataset:
-    from dataset_release.reader import ReleasedDataset
-    from dataset_release.registry import registry_engine
-    from dataset_release.release import DatasetController
-    from dataset_release.settings import Settings
-    from dataset_release.storage import BlobStorageAdapter
-    from sqlalchemy.ext.asyncio import async_sessionmaker
-
     if os.environ.get("DATASET_BLOB_PROVIDER", "s3").strip().lower() != "s3":
         raise ValueError("Training releases require the S3 storage provider")
     settings = Settings.from_environment()
@@ -145,34 +139,31 @@ def load_training_release(
     value: str, kind: TrainingKind
 ) -> tuple[DatasetDict, ReleasedDataset]:
     """Build in-memory split indexes; fetch PNGs only when a batch needs them."""
-    from datasets import ClassLabel, Dataset, DatasetDict
-
     release = ReleaseInput(**json.loads(value))
     reader = asyncio.run(_open_release(release, verify_media=False))
     dataset = DatasetDict()
-    try:
-        for trainer_split, release_split in TRAINING_SPLITS.items():
-            rows = list(_split_rows(reader, kind, release_split))
-            if not rows:
-                raise ValueError(
-                    f"Release has no {kind} samples in the {release_split} split"
-                )
-            dataset[trainer_split] = Dataset.from_list(rows)
-            if kind == "classifier":
-                dataset[trainer_split] = dataset[trainer_split].cast_column(
-                    "label", ClassLabel(names=list(reader.categories.values()))
-                )
-    except Exception:
-        reader.controller.storage.close()
-        raise
+    splits = training_splits(reader, kind)
+    if splits["validation"] == "validation":
+        logging.getLogger(__name__).warning(
+            "Release %s/%s has no %s Test samples. Using Validation during training. "
+            "Use a separate dataset for checkpoint evaluation.",
+            release.name,
+            release.version,
+            kind,
+        )
+    for trainer_split, release_split in splits.items():
+        rows = list(_split_rows(reader, kind, release_split))
+        dataset[trainer_split] = Dataset.from_list(rows)
+        if kind == "classifier":
+            dataset[trainer_split] = dataset[trainer_split].cast_column(
+                "label", ClassLabel(names=list(reader.categories.values()))
+            )
     return dataset, reader
 
 
 @contextmanager
 def released_validation(kind: TrainingKind, pin: dict):
     """Keep the pinned reader open while the evaluator reads selected PNGs."""
-    from datasets import ClassLabel, Dataset
-
     reader = asyncio.run(_open_release(ReleaseInput(**pin), verify_media=False))
     try:
         rows = list(_split_rows(reader, kind, "validation"))
@@ -188,7 +179,9 @@ def released_validation(kind: TrainingKind, pin: dict):
                 row["label"] = remap[row["label"]]
         data = Dataset.from_list(rows)
         if kind == "classifier":
-            data = data.cast_column("label", ClassLabel(names=list(categories.values())))
+            data = data.cast_column(
+                "label", ClassLabel(names=list(categories.values()))
+            )
         data.set_transform(stream_media(reader))
         yield data, categories
     finally:
@@ -197,7 +190,6 @@ def released_validation(kind: TrainingKind, pin: dict):
 
 def stream_media(reader: ReleasedDataset, transform=None):
     """Decode one batch of verified PNGs and apply an optional transform."""
-    from PIL import Image
 
     async def decode(keys):
         images = []

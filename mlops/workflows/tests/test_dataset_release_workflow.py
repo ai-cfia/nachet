@@ -34,7 +34,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 train = templates["train"]["container"]
                 self.assertEqual(preflight["image"], train["image"])
                 self.assertEqual(
-                    preflight["command"], ["python", "-m", "training_release"]
+                    preflight["command"], ["python", "-m", "dataset_release.training"]
                 )
                 self.assertEqual(preflight["args"][:2], ["--kind", kind])
                 self.assertEqual(

@@ -795,7 +795,7 @@ class DetectorValidator:
         and self._annotations_by_image.
         """
         if self.config.validation_release is not None:
-            from training_release import released_validation
+            from dataset_release.training import released_validation
 
             with released_validation("detector", self.config.validation_release) as (data, categories):
                 self._dataset, self._categories = data, categories

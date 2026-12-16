@@ -67,6 +67,7 @@ import albumentations as A
 import numpy as np
 import torch
 from torch.nn.utils.rnn import pad_sequence
+from dataset_release.training import load_training_release, stream_media
 from datasets import concatenate_datasets, load_dataset
 from torchmetrics.detection.mean_ap import MeanAveragePrecision
 
@@ -93,7 +94,6 @@ import mlflow
 # Shared modules live under training/ in a checkout and /opt/ in the image.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from checkpoint_callbacks import RecoverCheckpointArchives  # noqa: E402
-from training_release import load_training_release, stream_media  # noqa: E402
 from training_runtime import log_training_params, start_training_run  # noqa: E402
 
 

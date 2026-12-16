@@ -663,7 +663,7 @@ def main():
     if args.batch_size <= 0 or args.figsize <= 0 or args.num_workers < 0:
         raise ValueError("batch_size and figsize must be positive; num_workers must be non-negative.")
     if args.validation_release is not None:
-        from training_release import released_validation
+        from dataset_release.training import released_validation
 
         if args.num_workers:
             raise ValueError("Use --num_workers 0 so release storage stays in the current process")

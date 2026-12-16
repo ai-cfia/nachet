@@ -3,7 +3,7 @@
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from training_release import (
+from dataset_release.training import (
     ReleaseInput,
     check_training_release,
     load_training_release,
@@ -13,7 +13,7 @@ from training_runtime import _record_training_data
 
 
 class TrainingReleaseTests(unittest.TestCase):
-    @patch("training_release._open_release")
+    @patch("dataset_release.training._open_release")
     def test_preflight_and_trainer_use_the_same_release_split(self, open_release):
         pin = ReleaseInput("sample", "v1", "a" * 64, "datasets")
         reader = Mock(categories={0: "Avena"})
@@ -26,15 +26,20 @@ class TrainingReleaseTests(unittest.TestCase):
                 yield {"image": split, "label": 0, "objects": {"bbox": [[1, 2, 3, 4]]}}
 
         for kind in ("classifier", "detector"):
-            with self.subTest(kind=kind):
-                getattr(reader, kind + "_index").side_effect = rows
-                reader.registration.training_reference.return_value = {}
-                missing = None
-                ref = check_training_release(pin, kind, verify_media=False)
-                data, _ = load_training_release(pin.trainer_args()[1], kind)
-                self.assertEqual(data["train"][0]["image"], "train")
-                self.assertEqual(data["validation"][0]["image"], "test")
-                self.assertEqual(ref["dataset_split"], "test")
+            for has_test in (True, False):
+                with self.subTest(kind=kind, has_test=has_test):
+                    getattr(reader, kind + "_index").side_effect = rows
+                    reader.registration.training_reference.return_value = {}
+                    ref = check_training_release(pin, kind, verify_media=False)
+                    logs = self.assertNoLogs if has_test else self.assertLogs
+                    with logs("dataset_release.training", level="WARNING") as captured:
+                        data, _ = load_training_release(pin.trainer_args()[1], kind)
+                    if not has_test:
+                        self.assertIn(f"no {kind} Test samples", captured.output[0])
+                    expected = "test" if has_test else "validation"
+                    self.assertEqual(data["train"][0]["image"], "train")
+                    self.assertEqual(data["validation"][0]["image"], expected)
+                    self.assertEqual(ref.get("dataset_split", "validation"), expected)
 
                 for missing in ("train", "test"):
                     error = f"no {kind} samples in the {missing} split"
@@ -58,7 +63,7 @@ class TrainingReleaseTests(unittest.TestCase):
                     continuing=True,
                 )
 
-    @patch("training_release._open_release")
+    @patch("dataset_release.training._open_release")
     def test_evaluation_reads_only_validation_and_closes_storage(self, open_release):
         from io import BytesIO
         from pathlib import Path

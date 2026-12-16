@@ -73,6 +73,7 @@ from typing import Optional
 from sklearn.metrics import accuracy_score, precision_recall_fscore_support
 import numpy as np
 import torch
+from dataset_release.training import load_training_release, stream_media
 from datasets import load_dataset
 from torch.utils.data import WeightedRandomSampler
 
@@ -97,7 +98,6 @@ import mlflow
 # Shared modules live under training/ in a checkout and /opt/ in the image.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from checkpoint_callbacks import RecoverCheckpointArchives  # noqa: E402
-from training_release import load_training_release, stream_media  # noqa: E402
 from training_runtime import log_training_params, start_training_run  # noqa: E402
 
 """ Fine-tuning a 🤗 Transformers model for image classification"""
