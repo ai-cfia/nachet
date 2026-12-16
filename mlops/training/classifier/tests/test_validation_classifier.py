@@ -39,6 +39,26 @@ def model_config(names):
 
 
 class ClassifierEvaluationTest(unittest.TestCase):
+    def test_external_preflight_counts_labels_and_reports_bad_file(self):
+        from evaluation_inputs import evaluation_info, preflight
+
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory) / "Avena" / "seed.png"
+            image.parent.mkdir()
+            Image.new("RGB", (2, 2)).save(image)
+            info = evaluation_info("classifier", {"path": directory}, ["Avena"])
+            self.assertEqual(info.class_counts, {"Avena": 1})
+            args = SimpleNamespace(kind="classifier", external=directory, evaluation_sets=[])
+            self.assertEqual(preflight(args, None), [])
+            # The header still opens, but the PNG pixel data is truncated.
+            image.write_bytes(image.read_bytes()[:45])
+            with Image.open(image) as header:
+                self.assertEqual(header.size, (2, 2))
+            with self.assertRaisesRegex(ValueError, "seed.png"):
+                evaluation_info("classifier", {"path": directory}, ["Avena"])
+            with self.assertRaisesRegex(ValueError, "seed.png"):
+                preflight(args, None)
+
     def test_folder_names_map_to_model_ids(self):
         names = [evaluator.strip_class_prefix(name) for name in ["01 Alpha-beta", "02 GAMMA"]]
         mapping, indices, matching = evaluator.match_classes(

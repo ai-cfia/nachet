@@ -105,6 +105,11 @@ def match_classes(val_ds, dataset_class_names, model):
     if sorted(model_id2label) != list(range(num_model_classes)):
         raise ValueError("Model id2label must cover every output ID from 0 to num_labels - 1")
     model_class_names = [model_id2label[i] for i in range(num_model_classes)]
+    return match_labels(val_ds, dataset_class_names, model_class_names)
+
+
+def match_labels(val_ds, dataset_class_names, model_class_names):
+    """Check the same name mapping before training and at evaluation."""
     num_dataset_classes = len(dataset_class_names)
     print(f"\nModel Classes ({len(model_class_names)}): {model_class_names}")
     print(f"Dataset Classes ({num_dataset_classes}): {dataset_class_names}")

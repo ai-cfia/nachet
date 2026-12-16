@@ -360,6 +360,24 @@ class ValidationResults:
 # =============================================================================
 
 
+def load_source(source, include_classes, name):
+    """Keep the validation loader and its preflight on the same COCO options."""
+    with open(source.json_path) as file:
+        coco = json.load(file)
+    splits, categories = load_coco_as_hf_dataset(
+        images_dir=source.images_dir,
+        coco_json_path=coco,
+        train_val_split=1.0,
+        # Keep species labels for reports even for a single-category model.
+        single_category=False,
+        single_category_name=name,
+        reject_list_path=source.reject_list,
+        include_classes=include_classes,
+        fail_on_missing_images=True,
+    )
+    return splits["validation"], categories, coco["images"]
+
+
 def load_validation_config(
     config_path: Path,
 ) -> tuple[list[DataSourceConfig], set[str] | None, bool, str]:
@@ -843,19 +861,8 @@ class DetectorValidator:
 
         for idx, source in enumerate(sources):
             print(f"\nSource {idx + 1}: {source.images_dir}")
-            ds, source_cats = load_coco_as_hf_dataset(
-                images_dir=source.images_dir,
-                coco_json_path=source.json_path,
-                train_val_split=1.0,  # All data to validation split
-                seed=42,
-                # Keep species labels for reports, even when the model only predicts seed.
-                single_category=False,
-                single_category_name=single_category_name,
-                reject_list_path=source.reject_list,
-                include_classes=include_classes,
-                fail_on_missing_images=True,
-            )
-            print(f"  Loaded {len(ds['validation'])} images")
+            ds, source_cats, _ = load_source(source, include_classes, single_category_name)
+            print(f"  Loaded {len(ds)} images")
 
             # Build remapping from source category IDs to unified IDs
             source_id_to_unified = {}
@@ -871,7 +878,7 @@ class DetectorValidator:
                 example["objects"]["category"] = remapped_cats
                 return example
 
-            ds_remapped = ds["validation"].map(remap_categories)
+            ds_remapped = ds.map(remap_categories)
             all_datasets.append(ds_remapped)
 
         # Concatenate if multiple sources

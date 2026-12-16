@@ -107,19 +107,33 @@ async def _open_release(release: ReleaseInput, verify_media: bool) -> ReleasedDa
         await engine.dispose()
 
 
-def _split_rows(reader: ReleasedDataset, kind: TrainingKind, split: Split):
+def split_rows(reader: ReleasedDataset, kind: TrainingKind, split: Split):
     index = reader.detector_index if kind == "detector" else reader.classifier_index
     return index(split)
+
+
+def training_splits(reader: ReleasedDataset, kind: TrainingKind) -> dict[str, Split]:
+    """Map the trainer's internal validation slot to the release's Test split."""
+    has_test = next(split_rows(reader, kind, "test"), None) is not None
+    return {"train": "train", "validation": "test" if has_test else "validation"}
 
 
 def check_training_release(
     release: ReleaseInput, kind: TrainingKind, *, verify_media: bool
 ) -> dict[str, str]:
     """Check training inputs and return the verified MLflow identity."""
+    with training_reader(release, kind, verify_media=verify_media) as (_, reference):
+        return reference
+
+
+@contextmanager
+def training_reader(release: ReleaseInput, kind: TrainingKind, *, verify_media: bool):
+    """Keep the verified reader available for overlap checks before training."""
     reader = asyncio.run(_open_release(release, verify_media))
     try:
-        for split in TRAINING_SPLITS.values():
-            rows = _split_rows(reader, kind, split)
+        splits = training_splits(reader, kind)
+        for split in splits.values():
+            rows = split_rows(reader, kind, split)
             if next(rows, None) is None:
                 raise ValueError(f"Release has no {kind} samples in the {split} split")
         if kind == "detector" and not any(
@@ -129,8 +143,9 @@ def check_training_release(
                 "Release has no reviewed bounding boxes in the train split"
             )
         reference = reader.registration.training_reference()
-        reference["dataset_split"] = TRAINING_SPLITS["validation"]
-        return reference
+        if splits["validation"] == "test":
+            reference["dataset_split"] = "test"
+        yield reader, reference
     finally:
         reader.controller.storage.close()
 
@@ -142,49 +157,60 @@ def load_training_release(
     release = ReleaseInput(**json.loads(value))
     reader = asyncio.run(_open_release(release, verify_media=False))
     dataset = DatasetDict()
-    try:
-        for trainer_split, release_split in TRAINING_SPLITS.items():
-            rows = list(_split_rows(reader, kind, release_split))
-            if not rows:
-                raise ValueError(
-                    f"Release has no {kind} samples in the {release_split} split"
-                )
-            dataset[trainer_split] = Dataset.from_list(rows)
-            if kind == "classifier":
-                dataset[trainer_split] = dataset[trainer_split].cast_column(
-                    "label", ClassLabel(names=list(reader.categories.values()))
-                )
-    except Exception:
-        reader.controller.storage.close()
-        raise
+    splits = training_splits(reader, kind)
+    if splits["validation"] == "validation":
+        logging.getLogger(__name__).warning(
+            "Release %s/%s has no %s Test samples. Using Validation during training. "
+            "Use a separate dataset for checkpoint evaluation.",
+            release.name,
+            release.version,
+            kind,
+        )
+    for trainer_split, release_split in splits.items():
+        rows = list(split_rows(reader, kind, release_split))
+        dataset[trainer_split] = Dataset.from_list(rows)
+        if kind == "classifier":
+            dataset[trainer_split] = dataset[trainer_split].cast_column(
+                "label", ClassLabel(names=list(reader.categories.values()))
+            )
     return dataset, reader
 
 
 @contextmanager
 def released_validation(kind: TrainingKind, pin: dict):
     """Keep the pinned reader open while the evaluator reads selected PNGs."""
-    reader = asyncio.run(_open_release(ReleaseInput(**pin), verify_media=False))
-    try:
-        rows = list(_split_rows(reader, kind, "validation"))
-        if not rows:
-            raise ValueError(f"No Validation samples for {kind} in this release")
-        categories = reader.categories
-        if kind == "classifier":
-            # A subset may omit species. Only expose classes present in the selection.
-            ids = sorted({row["label"] for row in rows})
-            categories = {i: reader.categories[key] for i, key in enumerate(ids)}
-            remap = {key: i for i, key in enumerate(ids)}
-            for row in rows:
-                row["label"] = remap[row["label"]]
-        data = Dataset.from_list(rows)
-        if kind == "classifier":
-            data = data.cast_column(
-                "label", ClassLabel(names=list(categories.values()))
-            )
+    with validation_reader(pin) as reader:
+        data, categories = validation_data(reader, kind)
         data.set_transform(stream_media(reader))
         yield data, categories
+
+
+@contextmanager
+def validation_reader(pin: dict):
+    reader = asyncio.run(_open_release(ReleaseInput(**pin), verify_media=False))
+    try:
+        yield reader
     finally:
         reader.controller.storage.close()
+
+
+def validation_data(reader: ReleasedDataset, kind: TrainingKind):
+    """Build the Validation index with media keys, leaving PNG decoding to the evaluator."""
+    rows = list(split_rows(reader, kind, "validation"))
+    if not rows:
+        raise ValueError(f"No Validation samples for {kind} in this release")
+    categories = reader.categories
+    if kind == "classifier":
+        # A subset may omit species. Only expose classes present in the selection.
+        ids = sorted({row["label"] for row in rows})
+        categories = {i: reader.categories[key] for i, key in enumerate(ids)}
+        remap = {key: i for i, key in enumerate(ids)}
+        for row in rows:
+            row["label"] = remap[row["label"]]
+    data = Dataset.from_list(rows)
+    if kind == "classifier":
+        data = data.cast_column("label", ClassLabel(names=list(categories.values())))
+    return data, categories
 
 
 def stream_media(reader: ReleasedDataset, transform=None):
@@ -193,9 +219,12 @@ def stream_media(reader: ReleasedDataset, transform=None):
     async def decode(keys):
         images = []
         for key in keys:
-            data = await reader.read_media(key)
-            with Image.open(BytesIO(data)) as image:
-                images.append(image.copy())
+            try:
+                data = await reader.read_media(key)
+                with Image.open(BytesIO(data)) as image:
+                    images.append(image.copy())
+            except Exception as exc:
+                raise ValueError(f"Cannot read released image {key}: {exc}") from exc
         return images
 
     def transform_batch(batch):
