@@ -75,7 +75,6 @@ class DatasetRelease(Base):
         Boolean, nullable=False, default=True, server_default="false"
     )
     conversion_revision: Mapped[str | None] = mapped_column(Text)
-    conversion_settings: Mapped[dict | None] = mapped_column(JSON)
     generate_crops: Mapped[bool | None] = mapped_column(Boolean)
     coco_attributes: Mapped[dict | None] = mapped_column(JSON)
     coco_categories: Mapped[list | None] = mapped_column(JSON)

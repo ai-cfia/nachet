@@ -5,16 +5,21 @@ COCO versions, generate seed crops and provide verified training inputs. Their
 storage adapter, registry migration, dependencies and tests live in `datasets/`.
 
 The [dataset release Argo workflows](datasets/README.md#argo-release-and-smoke-workflows)
-publish and validate a prepared release, or run a small integration smoke test
-against a separately provisioned test registry and object store. Their templates
-are included in `workflows/kustomization.yaml` alongside the training workflows.
+can prepare verified labels from a named FiftyOne field, publish
+and validate the exact manifest, or run a small integration smoke test against
+a separately provisioned test registry and object store. FiftyOne preparation
+is the default `source-mode`; use explicit `source-mode=publish-only` for an
+already-prepared release. Their templates are included in
+`workflows/kustomization.yaml` alongside the training workflows.
 
 ## Train from a reviewed release
 
-Prepare the FiftyOne COCO export against the existing PNGs, then publish a
-ready release. Enable crop generation before publishing a release for both
-trainers. Hand off the publication's dataset name, version, manifest SHA-256,
-and S3 bucket. [Reviewed-data handoff in #968](https://github.com/ai-cfia/nachet/issues/968)
+Use the dataset release workflow to prepare a release from a named FiftyOne
+label set, or prepare it with the standalone exporter. Set `generate-crops=true`
+before publishing when the release will serve both trainers; otherwise the
+release is detector-only. Hand off the publication's dataset name, version,
+manifest SHA-256, and S3 bucket.
+[Reviewed-data handoff in #968](https://github.com/ai-cfia/nachet/issues/968)
 
 Submit `nachet-detector-training` and `nachet-classifier-training` with the same
 `dataset-name`, `dataset-version`, and `expected-manifest-sha256` parameters.
