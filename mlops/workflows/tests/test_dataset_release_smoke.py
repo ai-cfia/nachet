@@ -85,7 +85,7 @@ async def test_smoke_recovers_reads_rejects_bad_data_and_cleans_only_its_fixture
         name="unrelated",
         version="v1",
         author="another reviewer",
-        conversion={"code_revision": "other", "settings": {}},
+        conversion={"code_revision": "other"},
     )
     await controller.create_release(unrelated)
     objects[CONTAINER, "unrelated.png"] = b"keep"
@@ -237,7 +237,7 @@ async def test_cleanup_handles_partial_seed_without_labels_or_outputs(smoke_env)
             name=name,
             version=smoke.VERSION,
             author=smoke.AUTHOR,
-            conversion={"code_revision": "argo-smoke-v1", "settings": {}},
+            conversion={"code_revision": "argo-smoke-v1"},
         )
     )
     _, _, blobs = smoke.build_fixture(name)
@@ -256,7 +256,7 @@ async def test_cleanup_refuses_another_release_owner_before_deleting_blobs(smoke
             name=name,
             version=smoke.VERSION,
             author="another reviewer",
-            conversion={"code_revision": "other", "settings": {}},
+            conversion={"code_revision": "other"},
         )
     )
     _, _, blobs = smoke.build_fixture(name)
