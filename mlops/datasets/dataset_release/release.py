@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from utility.crop import crop_image, crop_recipe, decode_png, pixel_box
 
-from . import fiftyone_export
 from .catalog import ReleaseCatalog, new_release
 from .contract import (
     CropReference,
@@ -137,6 +136,8 @@ class DatasetController:
         label_field: str,
     ) -> ReleaseSpec:
         """Validate and export verified labels, then save a matching draft."""
+        from . import fiftyone_export
+
         coco, members = await fiftyone_export.export_fiftyone_collection(
             dataset_name,
             label_field,
