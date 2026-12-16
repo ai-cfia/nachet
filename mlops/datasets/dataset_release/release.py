@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from utility.crop import crop_image, crop_recipe, decode_png, pixel_box
 
+from . import fiftyone_export
 from .catalog import ReleaseCatalog, new_release
 from .contract import (
     CropReference,
@@ -124,9 +125,27 @@ class DatasetController:
         self.catalog = ReleaseCatalog(sessions, container)
 
     async def create_release(self, metadata: ReleaseDefinition) -> ReleaseRegistration:
-        """Register draft metadata in the catalog and return its release identity."""
+        """Register draft metadata, preserving ordinary duplicate conflicts."""
         await self.catalog.create(metadata)
         return await self.get_release_registration(metadata.name, metadata.version)
+
+    async def prepare_fiftyone_release(
+        self,
+        metadata: ReleaseDefinition,
+        *,
+        dataset_name: str,
+        label_field: str,
+    ) -> ReleaseSpec:
+        """Validate and export verified labels, then save a matching draft."""
+        coco, members = await fiftyone_export.export_fiftyone_collection(
+            dataset_name,
+            label_field,
+            label_tag="verified",
+            sha256_field="image_sha256",
+        )
+        await self.catalog._ensure_draft(metadata)
+        await self.catalog.prepare(metadata.name, metadata.version, coco, members)
+        return await self.catalog.spec(metadata.name, metadata.version)
 
     async def prepare_coco(self, name: str, version: str, coco: dict) -> ReleaseSpec:
         """Join offline labels to membership entities, then store reviewed labels."""

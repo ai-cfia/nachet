@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
 
 def definition(row: DatasetRelease) -> ReleaseDefinition:
-    """Reconstruct release metadata and conversion settings from a catalog row."""
+    """Reconstruct release metadata from a catalog row."""
     return ReleaseDefinition(
         name=row.name,
         version=row.version,
@@ -39,9 +39,7 @@ def definition(row: DatasetRelease) -> ReleaseDefinition:
         description=row.description,
         dataset_cutoff_date=row.dataset_cutoff_date,
         previous_version=row.previous_version,
-        conversion=ConversionRecipe(
-            code_revision=row.conversion_revision, settings=row.conversion_settings
-        ),
+        conversion=ConversionRecipe(code_revision=row.conversion_revision),
         generate_crops=row.generate_crops,
     )
 
@@ -57,7 +55,6 @@ def new_release(value: ReleaseDefinition, container: str) -> DatasetRelease:
         dataset_cutoff_date=value.dataset_cutoff_date,
         previous_version=value.previous_version,
         conversion_revision=value.conversion.code_revision,
-        conversion_settings=value.conversion.settings,
         generate_crops=value.generate_crops,
         container=container,
         date_created=datetime.now(UTC),
@@ -108,6 +105,25 @@ class ReleaseCatalog:
                 session.add(new_release(value, self.container))
         except IntegrityError as error:
             raise ReleaseConflict("Release name/version already exists") from error
+
+    async def _ensure_draft(self, value: ReleaseDefinition) -> None:
+        """Create a draft or reuse it only when the complete definition matches."""
+        try:
+            await self.create(value)
+        except ReleaseConflict as error:
+            async with self.sessions() as session:
+                row = await self.row(session, value.name, value.version)
+                if row.status != "draft" or not row.database_backed:
+                    raise ReleaseConflict(
+                        "Release is not a draft; retry publication without "
+                        "FiftyOne inputs or use a new version"
+                    ) from error
+                if definition(row).model_dump(mode="json") != value.model_dump(
+                    mode="json"
+                ):
+                    raise ReleaseConflict(
+                        "Existing draft metadata differs from the requested metadata"
+                    ) from error
 
     async def metadata(self, name: str, version: str) -> ReleaseDefinition:
         """Read catalog metadata, rejecting legacy releases whose metadata is in blobs."""

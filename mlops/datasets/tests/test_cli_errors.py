@@ -1,6 +1,6 @@
 """Actionable configuration errors without exposing supplied credentials."""
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -78,6 +78,49 @@ def test_cli_keeps_unexpected_errors_redacted(monkeypatch, error):
         cli.main(["--container", "datasets", "inspect", "seeds", "v1"])
     assert str(result.value) == f"Dataset release failed: {type(error).__name__}"
     assert "secret" not in str(result.value)
+
+
+def test_prepare_cli_reports_actionable_fiftyone_error_without_uri(monkeypatch):
+    uri = "mongodb://operator:secret@mongo.example.test/fiftyone"
+    monkeypatch.setenv("FIFTYONE_DATABASE_URI", uri)
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *args: None)
+    monkeypatch.setattr(
+        "dataset_release.cli.Settings.from_environment",
+        Mock(
+            return_value=Mock(
+                database_url="sqlite+aiosqlite:///:memory:", registry_schema=None
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "dataset_release.cli.DatasetController.prepare_fiftyone_release",
+        AsyncMock(side_effect=ValueError(f"Connection failed for {uri}")),
+    )
+
+    with pytest.raises(SystemExit) as error:
+        cli.main(
+            [
+                "--container",
+                "datasets",
+                "prepare",
+                "reviewed-seeds",
+                "v1",
+                "--fiftyone-dataset-name",
+                "review-dataset",
+                "--label-field",
+                "boxes_verified",
+                "--author",
+                "reviewer",
+                "--conversion-revision",
+                "png-v1",
+                "--generate-crops",
+                "false",
+            ]
+        )
+
+    assert "Connection failed" in str(error.value)
+    assert "secret" not in str(error.value)
+    assert "[redacted]" in str(error.value)
 
 
 def test_configuration_error_remains_a_value_error():

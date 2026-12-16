@@ -6,7 +6,7 @@ from copy import deepcopy
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import pytest_asyncio
@@ -16,6 +16,7 @@ from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from dataset_release import fiftyone_export
 from dataset_release.contract import (
     CocoImage,
     ConversionRecipe,
@@ -33,7 +34,7 @@ from dataset_release.fiftyone_export import (
     remap_coco,
 )
 from dataset_release.registry import DatasetCrop, DatasetMembership
-from dataset_release.release import DatasetController, ReleaseConflict
+from dataset_release.release import DatasetController, ReleaseConflict, ReleaseNotReady
 
 
 @pytest.fixture
@@ -224,7 +225,10 @@ def fiftyone_stub(monkeypatch, handoff):
             del fields["sources"]
         samples.append(
             SimpleNamespace(
-                filepath=member.file_name, id=str(index), get_field=fields.get
+                filepath=member.file_name,
+                id=str(index),
+                metadata=SimpleNamespace(width=20, height=10),
+                get_field=fields.get,
             )
         )
     collection = Mock()
@@ -235,6 +239,7 @@ def fiftyone_stub(monkeypatch, handoff):
 
     collection.export.side_effect = export
     fo.load_dataset = Mock(return_value=collection)
+    monkeypatch.setattr(fiftyone_export, "fo", fo)
     return fo, collection
 
 
@@ -270,6 +275,24 @@ def test_fiftyone_rejects_unreviewed_null_labels(fiftyone_stub):
     collection.export.assert_not_called()
 
 
+def test_fiftyone_requires_saved_dimensions_without_reading_media(
+    fiftyone_stub, handoff
+):
+    _, collection = fiftyone_stub
+    sample = next(collection.iter_samples())
+    sample.metadata = None
+    collection.iter_samples.return_value = iter([sample])
+    coco, _ = handoff
+    collection.export.side_effect = lambda **kwargs: Path(
+        kwargs["labels_path"]
+    ).write_text(json.dumps({**coco, "images": coco["images"][:1]}), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="saved image metadata"):
+        export_collection(collection, "corrected_detections")
+
+    collection.export.assert_not_called()
+
+
 def test_fiftyone_rejects_silently_dropped_annotations(fiftyone_stub, handoff):
     _, collection = fiftyone_stub
     handoff[0]["annotations"] = []
@@ -281,6 +304,7 @@ def test_fiftyone_rejects_silently_dropped_annotations(fiftyone_stub, handoff):
 async def draft(tmp_path, monkeypatch):
     database_url = f"sqlite+aiosqlite:///{tmp_path / 'draft.sqlite'}"
     monkeypatch.setenv("DATASET_DATABASE_URL", database_url)
+    monkeypatch.setenv("FIFTYONE_DATABASE_URI", "mongodb://example.test")
     engine = create_async_engine(database_url)
 
     def migrate(connection):
@@ -296,9 +320,7 @@ async def draft(tmp_path, monkeypatch):
             name="reviewed-seeds",
             version="v1",
             author="reviewer",
-            conversion=ConversionRecipe(
-                code_revision="png-v1", settings={"mode": "RGB"}
-            ),
+            conversion=ConversionRecipe(code_revision="png-v1"),
         )
     )
     try:
@@ -338,6 +360,58 @@ def test_label_tag_cli_rejects_invalid_arguments(source, message, capsys):
     assert message in capsys.readouterr().err
 
 
+def test_export_cli_redacts_mongodb_uri_from_errors(monkeypatch):
+    uri = "mongodb://operator:secret@mongo.example.test/fiftyone"
+
+    async def fail_export(args):
+        raise ValueError(f"connection failed for {uri}")
+
+    monkeypatch.setenv("FIFTYONE_DATABASE_URI", uri)
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *args: None)
+    monkeypatch.setattr(fiftyone_export, "execute", fail_export)
+
+    with pytest.raises(SystemExit) as error:
+        fiftyone_export.main(
+            [
+                "--container",
+                "datasets",
+                "--name",
+                "reviewed-seeds",
+                "--version",
+                "v1",
+                "--dataset",
+                "seeds",
+                "--label-field",
+                "boxes",
+            ]
+        )
+    assert "secret" not in str(error.value)
+    assert "[redacted]" in str(error.value)
+
+
+@pytest.mark.asyncio
+async def test_dataset_export_requires_explicit_mongodb_uri_before_database_access(
+    draft, monkeypatch
+):
+    monkeypatch.delenv("FIFTYONE_DATABASE_URI", raising=False)
+    metadata = AsyncMock()
+    monkeypatch.setattr(draft.catalog, "metadata", metadata)
+
+    with pytest.raises(ValueError, match="FIFTYONE_DATABASE_URI is required"):
+        await prepare(
+            export_args(
+                "--dataset",
+                "seeds",
+                "--label-field",
+                "boxes_sam3",
+                "--label-tag",
+                "verified",
+            ),
+            draft,
+        )
+    metadata.assert_not_awaited()
+
+
 @pytest.mark.asyncio
 async def test_dataset_command_saves_membership_and_boxes_from_filtered_view(
     draft, fiftyone_stub, handoff
@@ -351,6 +425,7 @@ async def test_dataset_command_saves_membership_and_boxes_from_filtered_view(
         SimpleNamespace(
             filepath=member.file_name,
             id="verified-sample",
+            metadata=SimpleNamespace(width=20, height=10),
             get_field={
                 **member.model_dump(),
                 "boxes_sam3": SimpleNamespace(detections=[object()]),
@@ -383,6 +458,132 @@ async def test_dataset_command_saves_membership_and_boxes_from_filtered_view(
     assert view.export.call_args.kwargs["label_field"] == "boxes_sam3"
     assert spec.coco == remap_coco(coco, [member])
     assert await draft.catalog.memberships("reviewed-seeds", "v1") == [member]
+
+
+@pytest.mark.asyncio
+async def test_verified_fiftyone_export_publishes_the_prepared_release(
+    draft, fiftyone_stub, handoff, blob_provider
+):
+    _, collection = fiftyone_stub
+    collection.filter_labels.return_value = collection
+    samples = list(collection.iter_samples.return_value)
+    collection.iter_samples.return_value = iter(samples)
+    _, original_members = handoff
+    prepared_media = {}
+    for sample, member, color in zip(samples, original_members, ("red", "blue")):
+        image = BytesIO()
+        Image.new("RGB", (20, 10), color).save(image, format="PNG")
+        data = image.getvalue()
+        digest = sha256(data)
+        sample.get_field.__self__["sha256"] = digest
+        sample.get_field.__self__["image_sha256"] = digest
+        prepared_media[f"png/detection/{digest}.png"] = data
+    blob_provider.objects.update(
+        {("datasets", key): data for key, data in prepared_media.items()}
+    )
+
+    metadata = await draft.catalog.metadata("reviewed-seeds", "v1")
+    reviewed = await draft.prepare_fiftyone_release(
+        metadata,
+        dataset_name="seeds",
+        label_field="corrected_detections",
+    )
+    publisher = DatasetController(blob_provider.storage, draft.sessions, "datasets")
+
+    registration = await publisher.publish_release("reviewed-seeds", "v1")
+
+    assert registration.status == "ready"
+    assert registration.num_classes == 1
+    _, manifest, published_coco = await publisher.load_verified_release(
+        "reviewed-seeds", "v1", registration.manifest_sha256
+    )
+    assert published_coco == reviewed.coco
+    assert {image.sha256 for image in manifest.images} == {
+        member.sha256
+        for member in await draft.catalog.memberships("reviewed-seeds", "v1")
+    }
+
+
+@pytest.mark.asyncio
+async def test_prepare_release_creates_draft_and_exports_verified_labels(
+    draft, fiftyone_stub, handoff
+):
+    fo, dataset = fiftyone_stub
+    dataset.filter_labels.return_value = dataset
+    samples = list(dataset.iter_samples.return_value)
+    dataset.iter_samples.return_value = iter(samples)
+    for sample in samples:
+        sample.get_field.__self__["image_sha256"] = sample.get_field.__self__["sha256"]
+    metadata = ReleaseDefinition(
+        name="new-release",
+        version="v1",
+        author="reviewer",
+        conversion=ConversionRecipe(code_revision="png-v2"),
+    )
+
+    spec = await draft.prepare_fiftyone_release(
+        metadata,
+        dataset_name="seeds",
+        label_field="corrected_detections",
+    )
+
+    fo.load_dataset.assert_called_once_with("seeds")
+    dataset.filter_labels.assert_called_once()
+    assert spec.name == metadata.name
+    assert spec.version == metadata.version
+    assert (await draft.catalog.metadata(spec.name, spec.version)) == metadata
+    assert spec.coco.annotations
+    registration = await draft.get_release_registration(spec.name, spec.version)
+    assert registration.status == "draft"
+    dataset.iter_samples.return_value = iter(samples)
+    retried = await draft.prepare_fiftyone_release(
+        metadata,
+        dataset_name="seeds",
+        label_field="corrected_detections",
+    )
+    assert retried == spec
+    assert (
+        await draft.get_release_registration(spec.name, spec.version)
+    ).id == registration.id
+    other_container = DatasetController(None, draft.sessions, "another-container")
+    dataset.iter_samples.return_value = iter(samples)
+    with pytest.raises(ReleaseConflict, match="different container"):
+        await other_container.prepare_fiftyone_release(
+            metadata,
+            dataset_name="seeds",
+            label_field="corrected_detections",
+        )
+
+    changed = metadata.model_copy(update={"author": "different reviewer"})
+    dataset.iter_samples.return_value = iter(samples)
+    with pytest.raises(ReleaseConflict, match="metadata differs"):
+        await draft.prepare_fiftyone_release(
+            changed,
+            dataset_name="seeds",
+            label_field="corrected_detections",
+        )
+
+
+@pytest.mark.asyncio
+async def test_prepare_release_validates_fiftyone_before_creating_draft(
+    draft, monkeypatch
+):
+    metadata = ReleaseDefinition(
+        name="uncreated",
+        version="v1",
+        author="reviewer",
+        conversion=ConversionRecipe(code_revision="png-v2"),
+    )
+    monkeypatch.delenv("FIFTYONE_DATABASE_URI", raising=False)
+
+    with pytest.raises(ValueError, match="FIFTYONE_DATABASE_URI is required"):
+        await draft.prepare_fiftyone_release(
+            metadata,
+            dataset_name="seeds",
+            label_field="corrected_detections",
+        )
+    with pytest.raises(ReleaseNotReady, match="Unknown release uncreated/v1"):
+        await draft.get_release_registration("uncreated", "v1")
 
 
 @pytest.mark.asyncio
@@ -420,7 +621,7 @@ async def test_offline_preparation_reads_database_and_generates_json_on_request(
     args = export_args("--coco", str(labels))
     spec = await execute(args)
     assert spec.author == "reviewer"
-    assert spec.conversion.settings == {"mode": "RGB"}
+    assert spec.conversion.code_revision == "png-v1"
     assert spec.coco == remap_coco(coco, members)
     assert not (tmp_path / "release").exists()
     generated = await draft.export_json("reviewed-seeds", "v1", "spec")
@@ -529,9 +730,7 @@ async def test_migrated_export_publishes_database_membership_and_crop_lineage(
             name="reviewed-seeds",
             version="v2",
             author="reviewer",
-            conversion=ConversionRecipe(
-                code_revision="png-v1", settings={"mode": "RGB"}
-            ),
+            conversion=ConversionRecipe(code_revision="png-v1"),
             generate_crops=True,
         )
     )

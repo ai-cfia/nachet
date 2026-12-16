@@ -120,9 +120,10 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
         release = next(
             item for item in self.release["templates"] if item["name"] == "release"
         )
-        self.assertEqual(
-            set(parameters), {item["name"] for item in release["inputs"]["parameters"]}
-        )
+        inputs = {item["name"]: item for item in release["inputs"]["parameters"]}
+        self.assertLessEqual(set(parameters), set(inputs))
+        for name in set(inputs) - set(parameters):
+            self.assertIn("default", inputs[name])
         self.assertEqual(
             parameters["container"],
             "{{=jsonpath(steps.seed.outputs.result, '$.container')}}",
@@ -158,9 +159,16 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
     def test_normal_release_validates_the_exact_hash_returned_by_publication(self):
         templates = {item["name"]: item for item in self.release["templates"]}
         steps = [group[0] for group in templates["release"]["steps"]]
-        self.assertEqual([step["name"] for step in steps], ["publish", "validate"])
+        self.assertEqual(
+            [step["name"] for step in steps],
+            [
+                "prepare-release",
+                "publish",
+                "validate",
+            ],
+        )
         parameters = {
-            item["name"]: item["value"] for item in steps[1]["arguments"]["parameters"]
+            item["name"]: item["value"] for item in steps[2]["arguments"]["parameters"]
         }
         self.assertEqual(
             parameters["manifest-sha256"],
@@ -178,6 +186,74 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
         # Values are shell arguments, never interpolated into the shell program.
         publish = templates["publish"]["container"]
         self.assertNotIn("{{", publish["args"][0])
+
+    def test_named_fiftyone_export_is_validated_and_keeps_publish_only_defaults(self):
+        parameters = {
+            item["name"]: item.get("value")
+            for item in self.release["arguments"]["parameters"]
+        }
+        self.assertEqual(parameters["fiftyone-dataset-name"], "")
+        self.assertEqual(parameters["label-set-name"], "")
+        self.assertEqual(parameters["source-mode"], "fiftyone")
+        source_mode = next(
+            item
+            for item in self.release["arguments"]["parameters"]
+            if item["name"] == "source-mode"
+        )
+        self.assertEqual(source_mode["enum"], ["fiftyone", "publish-only"])
+        self.assertEqual(
+            parameters["fiftyone-credentials-secret"], "nachet-preparation-cold-s3"
+        )
+        self.assertEqual(parameters["generate-crops"], "false")
+        self.assertNotIn("conversion-settings", parameters)
+        generate_crops = next(
+            item
+            for item in self.release["arguments"]["parameters"]
+            if item["name"] == "generate-crops"
+        )
+        self.assertIn("classifier", generate_crops["description"])
+        self.assertIn("detector-only", generate_crops["description"])
+
+        templates = {item["name"]: item for item in self.release["templates"]}
+        release_parameters = {
+            item["name"]: item for item in templates["release"]["inputs"]["parameters"]
+        }
+        for name in (
+            "fiftyone-dataset-name",
+            "label-set-name",
+            "fiftyone-credentials-secret",
+            "author",
+            "conversion-revision",
+            "generate-crops",
+            "source-mode",
+        ):
+            self.assertIn("default", release_parameters[name])
+
+        steps = [group[0] for group in templates["release"]["steps"]]
+        self.assertNotIn("validate-parameters", templates)
+        self.assertNotIn("create-draft", templates)
+        self.assertNotIn("export-reviewed-labels", templates)
+        self.assertIn("source-mode", steps[0]["when"])
+
+        exporter = templates["prepare-release"]["container"]
+        self.assertEqual(
+            exporter["command"],
+            ["python", "-m", "dataset_release"],
+        )
+        self.assertIn("prepare", exporter["args"])
+        self.assertNotIn("--settings-json", exporter["args"])
+        self.assertEqual(
+            exporter["args"][exporter["args"].index("--generate-crops") + 1],
+            "{{inputs.parameters.generate-crops}}",
+        )
+        self.assertIn(
+            "{{inputs.parameters.fiftyone-credentials-secret}}",
+            str(exporter["env"]),
+        )
+        self.assertNotIn(
+            "{{inputs.parameters.fiftyone-credentials-secret}}",
+            str(templates["publish"]["container"]),
+        )
 
     def test_cleanup_runs_on_exit_with_the_same_unique_identity_and_credentials(self):
         self.assertEqual(self.smoke["onExit"], "cleanup")

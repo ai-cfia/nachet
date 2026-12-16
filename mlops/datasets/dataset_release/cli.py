@@ -33,16 +33,28 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     create.add_argument("version")
     create.add_argument("--author", required=True)
     create.add_argument("--conversion-revision", required=True)
-    create.add_argument(
-        "--setting",
-        action="append",
-        default=[],
-        help="PNG conversion setting KEY=VALUE (JSON or plain text)",
-    )
     create.add_argument("--description")
     create.add_argument("--dataset-cutoff-date")
     create.add_argument("--previous-version")
     create.add_argument("--generate-crops", action="store_true")
+    prepare = actions.add_parser(
+        "prepare", help="Prepare a release from a reviewed FiftyOne label field"
+    )
+    prepare.add_argument("name")
+    prepare.add_argument("version")
+    prepare.add_argument("--fiftyone-dataset-name", required=True, type=_nonempty)
+    prepare.add_argument("--label-field", required=True, type=_nonempty)
+    prepare.add_argument("--author", required=True, type=_nonempty)
+    prepare.add_argument("--conversion-revision", required=True, type=_nonempty)
+    prepare.add_argument("--description")
+    prepare.add_argument("--dataset-cutoff-date")
+    prepare.add_argument("--previous-version")
+    prepare.add_argument(
+        "--generate-crops",
+        required=True,
+        type=_parse_bool,
+        help="Generate classification crops (true or false)",
+    )
     member = actions.add_parser(
         "add-image", help="Add an offline export's image membership to a draft"
     )
@@ -77,6 +89,21 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _parse_bool(value: str) -> bool:
+    """Parse an explicit boolean option without accepting ambiguous values."""
+    normalized = value.lower()
+    if normalized not in ("true", "false"):
+        raise argparse.ArgumentTypeError("expected true or false")
+    return normalized == "true"
+
+
+def _nonempty(value: str) -> str:
+    """Require a nonblank operator input."""
+    if not value.strip():
+        raise argparse.ArgumentTypeError("must be non-empty")
+    return value
+
+
 async def run_dataset_release_command(args: argparse.Namespace) -> dict | list:
     """Run the selected release command and return its JSON-compatible result.
 
@@ -96,33 +123,42 @@ async def run_dataset_release_command(args: argparse.Namespace) -> dict | list:
         controller = DatasetController(
             storage, async_sessionmaker(engine), args.container
         )
-        if args.action == "create":
-            conversion_settings = {}
-            for setting in args.setting:
-                key, separator, value = setting.partition("=")
-                if not separator or not key or key in conversion_settings:
-                    raise ConfigurationError(
-                        "Each --setting must have a unique KEY=VALUE"
-                    )
-                try:
-                    conversion_settings[key] = json.loads(value)
-                except json.JSONDecodeError:
-                    conversion_settings[key] = value
-            registration = await controller.create_release(
-                ReleaseDefinition(
-                    name=args.name,
-                    version=args.version,
-                    author=args.author,
-                    conversion=ConversionRecipe(
-                        code_revision=args.conversion_revision,
-                        settings=conversion_settings,
-                    ),
-                    description=args.description,
-                    dataset_cutoff_date=args.dataset_cutoff_date,
-                    previous_version=args.previous_version,
-                    generate_crops=args.generate_crops,
-                )
+        if args.action in ("create", "prepare"):
+            metadata = ReleaseDefinition(
+                name=args.name,
+                version=args.version,
+                author=args.author,
+                conversion=ConversionRecipe(code_revision=args.conversion_revision),
+                description=args.description,
+                dataset_cutoff_date=args.dataset_cutoff_date,
+                previous_version=args.previous_version,
+                generate_crops=args.generate_crops,
             )
+            if args.action == "prepare":
+                try:
+                    spec = await controller.prepare_fiftyone_release(
+                        metadata,
+                        dataset_name=args.fiftyone_dataset_name,
+                        label_field=args.label_field,
+                    )
+                except (ReleaseConflict, ReleaseNotReady):
+                    raise
+                except ValueError as error:
+                    message = str(error)
+                    uri = os.environ.get("FIFTYONE_DATABASE_URI", "")
+                    if uri:
+                        message = message.replace(uri, "[redacted]")
+                    raise ConfigurationError(
+                        f"FiftyOne preparation failed: {message}"
+                    ) from None
+                return {
+                    "name": spec.name,
+                    "version": spec.version,
+                    "status": "prepared",
+                    "images": len(spec.coco.images),
+                    "annotations": len(spec.coco.annotations),
+                }
+            registration = await controller.create_release(metadata)
             return {
                 "name": registration.name,
                 "version": registration.version,
