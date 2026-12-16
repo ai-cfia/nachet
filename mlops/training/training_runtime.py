@@ -14,38 +14,34 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import mkdtemp
 from typing import TYPE_CHECKING
-from urllib.parse import quote
 
 import mlflow
 import torch
-
-from checkpoints import (
+from nachet_utility.checkpoints import (
     CHECKPOINT_PATTERN,
-    PARENT_RUN_TAG,
-    TRAINING_WORKFLOW_ENV,
-    TRAINING_WORKFLOW_TAG,
     archived_checkpoints_for_run,
     resolve_checkpoint,
     resume_archive_tag,
+)
+from nachet_utility.mlflow_run import (
+    DESCRIPTION_TAG,
+    PARENT_RUN_TAG,
+    RUN_NAME_TAG,
+    TRAINING_WORKFLOW_TAG,
+    build_mlflow_run_url,
+    find_named_run,
+    get_or_create_mlflow_run,
+    required_environment_value,
+    validate_child_run,
 )
 
 if TYPE_CHECKING:
     from mlflow import MlflowClient
     from mlflow.entities import Run
 
-DESCRIPTION_TAG = "mlflow.note.content"
-RUN_NAME_TAG = "mlflow.runName"
-
-
-def required_environment_value(name: str) -> str:
-    """Return a required, non-empty environment value."""
-    value = os.environ.get(name)
-    if value is None or not value.strip():
-        raise RuntimeError(f"required environment variable is not set: {name}")
-    return value
-
 
 def resolve_mlflow_resume_checkpoint(
+    client: MlflowClient,
     trainer_output: Path,
     mlflow_run_id: str,
     training_run: str | None,
@@ -55,15 +51,16 @@ def resolve_mlflow_resume_checkpoint(
 ) -> Path | None:
     """Restore a requested MLflow checkpoint into pod-local trainer storage."""
     archive = _find_resume_archive(
-        mlflow_run_id, training_run, requested_checkpoint, child_run_id=child_run_id
+        client, mlflow_run_id, training_run, requested_checkpoint, child_run_id=child_run_id
     )
     if archive is None:
         return None
     name, model_id = archive
-    return resolve_checkpoint(trainer_output, name, archives={name: model_id})
+    return resolve_checkpoint(client, trainer_output, name, archives={name: model_id})
 
 
 def _find_resume_archive(
+    client: MlflowClient,
     mlflow_run_id: str,
     training_run: str | None,
     requested_checkpoint: str,
@@ -71,12 +68,8 @@ def _find_resume_archive(
     child_run_id: str | None = None,
 ) -> tuple[str, str] | None:
     """Look up the requested or highest-step archive for the selected run."""
-    archives = (
-        archived_checkpoints_for_run(mlflow_run_id, training_run)
-        if child_run_id is None
-        else archived_checkpoints_for_run(
-            mlflow_run_id, training_run, child_run_id=child_run_id
-        )
+    archives = archived_checkpoints_for_run(
+        client, mlflow_run_id, training_run, child_run_id=child_run_id
     )
     if not archives:
         return None
@@ -146,113 +139,10 @@ def validate_runtime() -> None:
         raise RuntimeError("CUDA is not available in the training pod")
 
 
-def get_or_create_mlflow_run(
-    run_name: str,
-    existing_run_id: str | None,
-    *,
-    experiment_name: str | None = None,
-    experiment_id: str | None = None,
-    experiment_description: str | None = None,
-    parent_name: str | None = None,
-    run_description: str | None = None,
-    child_run_id: str | None = None,
-) -> tuple[MlflowClient, str]:
-    """Resolve a parent run and apply any supplied tracking descriptions."""
-    client = mlflow.MlflowClient()
-    if child_run_id:
-        child = client.get_run(child_run_id)
-        child_parent_id = child.data.tags.get(PARENT_RUN_TAG)
-        if not child_parent_id:
-            raise ValueError(f"MLflow run {child_run_id} is not a child run")
-        if existing_run_id and existing_run_id != child_parent_id:
-            raise ValueError("The MLflow child does not belong to the selected parent run")
-        existing_run_id = child_parent_id
-
-    run = client.get_run(existing_run_id) if existing_run_id is not None else None
-    if run is not None:
-        _validate_run(run, parent_name, None)
-        if experiment_id and experiment_id != run.info.experiment_id:
-            raise ValueError("The MLflow run does not belong to the selected experiment")
-        experiment_id = run.info.experiment_id
-        # Old workflow templates pass only the parent ID. They can use it directly.
-        if not any((experiment_name, experiment_description, run_description)):
-            return client, run.info.run_id
-
-    if experiment_id:
-        experiment = client.get_experiment(experiment_id)
-        if experiment_name and experiment_name != experiment.name:
-            raise ValueError("MLflow experiment name and ID refer to different experiments")
-        if experiment.lifecycle_stage != "active":
-            raise ValueError("The selected MLflow experiment is deleted")
-    else:
-        experiment = mlflow.set_experiment(
-            experiment_name or required_environment_value("MLFLOW_EXPERIMENT_NAME")
-        )
-    if run is None and parent_name:
-        run = _find_named_run(client, experiment.experiment_id, parent_name)
-    if run is None:
-        run = client.create_run(
-            experiment.experiment_id,
-            tags={
-                RUN_NAME_TAG: parent_name or run_name,
-                TRAINING_WORKFLOW_TAG: run_name,
-            },
-        )
-    if experiment_description:
-        client.set_experiment_tag(
-            experiment.experiment_id, DESCRIPTION_TAG, experiment_description
-        )
-    if run_description:
-        client.set_tag(run.info.run_id, DESCRIPTION_TAG, run_description)
-    return client, run.info.run_id
-
-
-def _validate_run(run: Run, name: str | None, parent_id: str | None) -> None:
-    """Verify that an active run matches the expected name and parent."""
-    if run.info.lifecycle_stage != "active":
-        raise ValueError(f"MLflow run {run.info.run_id} is deleted")
-    if run.data.tags.get(PARENT_RUN_TAG) != parent_id:
-        raise ValueError("The selected MLflow run does not match the parent/child hierarchy")
-    if name and run.info.run_name != name:
-        raise ValueError("MLflow run name and ID refer to different runs")
-
-
-def _find_named_run(
-    client: MlflowClient,
-    experiment_id: str,
-    name: str,
-    parent_id: str | None = None,
-) -> Run | None:
-    """Find a run by name and parent in an experiment, rejecting duplicates."""
-    filters = []
-    if parent_id:
-        filters.append(f"tags.`{PARENT_RUN_TAG}` = '{parent_id}'")
-    # MLflow filters support either quote delimiter, but do not unescape names.
-    # Match locally on each page when the name cannot be quoted literally.
-    for delimiter in ("'", '"'):
-        if delimiter not in name and "\\" not in name:
-            filters.append(f"attributes.run_name = {delimiter}{name}{delimiter}")
-            break
-    match = None
-    token = None
-    while True:
-        page = client.search_runs(
-            [experiment_id], filter_string=" AND ".join(filters), page_token=token
-        )
-        for run in page:
-            if run.info.run_name == name and run.data.tags.get(PARENT_RUN_TAG) == parent_id:
-                if match is not None:
-                    raise ValueError(f"Multiple MLflow runs are named {name!r}. Specify a run ID.")
-                match = run
-        token = page.token
-        if not token:
-            return match
-
-
 @contextlib.contextmanager
 def start_training_run() -> Iterator[None]:
     """Open the workflow's child run, or a nested run for standalone training."""
-    if os.getenv(TRAINING_WORKFLOW_ENV):
+    if os.getenv("NACHET_TRAINING_WORKFLOW"):
         with mlflow.start_run():
             yield
     else:
@@ -265,25 +155,12 @@ def log_training_params(params: Mapping[str, object]) -> None:
     active = mlflow.active_run()
     existing = (
         mlflow.get_run(active.info.run_id).data.params
-        if active is not None and os.getenv(TRAINING_WORKFLOW_ENV)
+        if active is not None and os.getenv("NACHET_TRAINING_WORKFLOW")
         else {}
     )
     new_params = {key: value for key, value in params.items() if key not in existing}
     if new_params:
         mlflow.log_params(new_params)
-
-
-def build_mlflow_run_url(
-    public_url: str,
-    experiment_id: str,
-    run_id: str,
-) -> str:
-    """Build the public MLflow URL for a run, escaping both IDs."""
-    base_url = public_url.rstrip("/")
-    return (
-        f"{base_url}/#/experiments/{quote(experiment_id, safe='')}"
-        f"/runs/{quote(run_id, safe='')}"
-    )
 
 
 def _write_run_file(run_root: Path, filename: str, value: str) -> None:
@@ -326,7 +203,7 @@ def _launch_trainer(
     environment = os.environ.copy()
     child_id = child.info.run_id
     environment["MLFLOW_RUN_ID"] = child_id
-    environment[TRAINING_WORKFLOW_ENV] = workflow_name
+    environment["NACHET_TRAINING_WORKFLOW"] = workflow_name
     # The Nachet checkpoint callback adds workflow provenance to each archive.
     environment["HF_MLFLOW_LOG_ARTIFACTS"] = "FALSE"
     environment.pop("MLFLOW_NESTED_RUN", None)
@@ -373,7 +250,7 @@ def _record_training_data(
         if (
             continuing
             or any(value is not None for value in existing.values())
-            or (existing_parent and archived_checkpoints_for_run(run_id, workflow_name))
+            or (existing_parent and archived_checkpoints_for_run(client, run_id, workflow_name))
         ):
             raise ValueError("Training data release differs from the MLflow run")
         if release_reference is not None:
@@ -416,7 +293,7 @@ def _find_legacy_checkpoint(
     archive = None
     from_source = False
     if not child_name:
-        archive = _find_resume_archive(parent_id, args.run_id, "latest")
+        archive = _find_resume_archive(client, parent_id, args.run_id, "latest")
     if archive is None and continuing:
         source_workflow = (
             args.resume_training_run
@@ -424,7 +301,7 @@ def _find_legacy_checkpoint(
             or parent.info.run_name
         )
         archive = _find_resume_archive(
-            parent_id, source_workflow, args.resume_checkpoint
+            client, parent_id, source_workflow, args.resume_checkpoint
         )
         if archive is None:
             raise FileNotFoundError(
@@ -443,7 +320,7 @@ def _find_legacy_checkpoint(
             if source.info.status in ("FAILED", "KILLED") or (
                 source.info.status == "RUNNING" and parent.info.status in ("FAILED", "KILLED")
             ):
-                _validate_run(source, None, parent_id)
+                validate_child_run(source, parent)
                 child = source
     return archive, child, from_source
 
@@ -477,10 +354,9 @@ def execute_training(
     mlflow_client = None
     active_child_id = None
     try:
-        client, run_id = (
-            get_or_create_mlflow_run(args.run_id, existing_id)
-            if not requested_child_id or existing_id is not None
-            else get_or_create_mlflow_run(args.run_id, None, child_run_id=requested_child_id)
+        client = mlflow.MlflowClient()
+        run_id = get_or_create_mlflow_run(
+            client, args.run_id, existing_id, child_run_id=requested_child_id
         )
         if existing_id is not None and run_id != existing_id:
             raise ValueError("MLflow run initialization returned an unexpected run ID")
@@ -506,11 +382,9 @@ def execute_training(
         child_id = requested_child_id or adopted_child_id
         if child_id:
             child = client.get_run(child_id)
-            _validate_run(child, child_name, run_id)
-            if child.info.experiment_id != run.info.experiment_id:
-                raise ValueError("The MLflow child and parent belong to different experiments")
+            validate_child_run(child, run, child_name)
         else:
-            child = _find_named_run(
+            child = find_named_run(
                 client, run.info.experiment_id, child_name or args.run_id, run_id
             )
         _record_training_data(
@@ -528,13 +402,13 @@ def execute_training(
         )
         if child is not None:
             archive = _find_resume_archive(
-                run_id, args.run_id, "latest",
+                client, run_id, args.run_id, "latest",
                 child_run_id=child.info.run_id,
             )
             if archive is None and not legacy_continuation:
                 from_source = True
                 archive = _find_resume_archive(
-                    run_id,
+                    client, run_id,
                     args.resume_training_run or None, args.resume_checkpoint,
                     child_run_id=child.info.run_id,
                 )
@@ -558,7 +432,7 @@ def execute_training(
             name, model_id = archive
             # Do not upload another copy of the source checkpoint on train begin.
             destination = output_path.parent / "resume" if from_source else output_path
-            resume_checkpoint = resolve_checkpoint(destination, name, archives={name: model_id})
+            resume_checkpoint = resolve_checkpoint(client, destination, name, archives={name: model_id})
         command = command_for_resume(output_path, resume_checkpoint)
         if child is None:
             child = client.create_run(

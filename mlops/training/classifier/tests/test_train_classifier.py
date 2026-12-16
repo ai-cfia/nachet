@@ -208,7 +208,7 @@ train_classifier.main()
                 }
                 shutil.rmtree(checkpoints[-1])
                 restored = subprocess.run([
-                    sys.executable, str(SCRIPT.parents[2] / "checkpoints.py"),
+                    sys.executable, "-m", "nachet_utility.checkpoints",
                     "--runs-root", str(root / "runs"), "--run-id", source_run.name,
                     "restore", "--checkpoint", checkpoints[-1].name,
                 ], env=environment, capture_output=True, text=True, timeout=60)

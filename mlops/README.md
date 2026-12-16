@@ -66,11 +66,11 @@ export-image=ghcr.io/ai-cfia/nachet-export@sha256:<digest>
 Use the detector trainer repository for detector runs. Training passes both
 references to model release and export when it calls those workflows. For a
 standalone run, enter the same references on the release or export submission
-form. Use a trainer image that supports the tracking inputs in the submitted
-workflow template. With no override, the workflow uses `:main` for the selected
-model kind and for export. Digest pins use `IfNotPresent` to reuse the exact
-cached image when available. Tagged references use `Always` to check the
-registry at startup.
+form. Use a trainer image that includes the `nachet_utility` package and
+supports the tracking inputs in the submitted template. With no override, the
+workflow uses `:main` for the selected model kind and for export. Digest pins
+use `IfNotPresent` to reuse the exact cached image when available. Tagged
+references use `Always` to check the registry at startup.
 
 ## MLflow tracking and resume
 
@@ -125,10 +125,16 @@ file. Each checkpoint restore has one lock owner, downloads
 into staging and publishes the complete folder with an atomic rename. A retry
 clears staging left by a killed owner before downloading again.
 
-To stage one checkpoint from MLflow with the trainer runtime:
+Install the shared commands with `uv sync --locked --project mlops/utility`.
+Use `nachet-mlflow-run` to initialize a parent run and `nachet-checkpoints` to
+list, validate, or restore checkpoints. Set `MLFLOW_TRACKING_URI` to the
+training run's tracking server before working with archived checkpoints.
+
+To stage one checkpoint from MLflow, run the installed command.
 
 ```bash
-python -m checkpoints --mlflow-run-id <parent-run-id> --run-id <training-workflow> \
+uv run --project mlops/utility nachet-checkpoints \
+  --mlflow-run-id <parent-run-id> --run-id <training-workflow> \
   stage --checkpoint checkpoint-<step> --destination /tmp/checkpoint-<step>
 ```
 

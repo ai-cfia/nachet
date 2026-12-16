@@ -9,6 +9,7 @@ on:
       - synchronize
     paths:
       - "mlops/training/**"
+      - "mlops/utility/**"
       - "mlops/datasets/dataset_release/**"
       - "mlops/datasets/utility/**"
       - "mlops/datasets/pyproject.toml"
@@ -20,6 +21,7 @@ on:
     branches: [main]
     paths:
       - "mlops/training/**"
+      - "mlops/utility/**"
       - "mlops/datasets/dataset_release/**"
       - "mlops/datasets/utility/**"
       - "mlops/datasets/pyproject.toml"

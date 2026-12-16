@@ -17,6 +17,7 @@ on:
       - synchronize
     paths:
       - "mlops/training/**"
+      - "mlops/utility/**"
       - "mlops/export/**"
       - "mlops/datasets/**"
       - "mlops/workflows/**"
@@ -28,6 +29,7 @@ on:
       - main
     paths:
       - "mlops/training/**"
+      - "mlops/utility/**"
       - "mlops/export/**"
       - "mlops/datasets/**"
       - "mlops/workflows/**"
@@ -37,6 +39,31 @@ on:
   workflow_dispatch:
 
 jobs:
+  utility-checks:
+    name: Test standalone MLflow utility
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: mlops/utility
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@5c62c5926145985eec91f09e2e0a75f40daed929
+        with:
+          version: "0.11.24"
+      - run: uv sync --locked --no-editable
+      - name: Check Python
+        run: |
+          uv run --no-sync ruff check .
+          uv run --no-sync ruff format --check .
+      - name: Test the installed commands
+        run: uv run --no-sync python -I -m unittest discover -s tests -v
+
   dataset-release-checks:
     name: Validate dataset release tools
     runs-on: ubuntu-latest

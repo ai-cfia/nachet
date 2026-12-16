@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=80,<100"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nachet-utility"
+version = "0.1.0"
+description = "Nachet MLflow run and checkpoint tools"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "boto3>=1.40.55,<2",
+    "filelock>=3.32.5,<4",
+    "mlflow-skinny==3.7.0",
+]
+
+[project.scripts]
+nachet-mlflow-run = "nachet_utility.mlflow_run:main"
+nachet-checkpoints = "nachet_utility.checkpoints:main"
+
+[dependency-groups]
+dev = ["ruff>=0.13,<1"]
+
+[tool.setuptools]
+packages = ["nachet_utility"]
+package-dir = { nachet_utility = "." }
+include-package-data = false
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP"]
