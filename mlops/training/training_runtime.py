@@ -245,9 +245,6 @@ def _record_training_data(
     requested_mode = "release" if release_reference is not None else "pvc"
     if input_mode is not None and input_mode != requested_mode:
         raise ValueError("Training data release differs from the MLflow run")
-    # Legacy releases have no split marker. Reject a resume from a Test-based run.
-    if "dataset_split" in params and "dataset_split" not in expected:
-        raise ValueError("Training data release differs from the MLflow run")
     if existing != expected:
         # Unmarked parents from older runs may already have PVC checkpoints.
         if (

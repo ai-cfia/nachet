@@ -49,11 +49,10 @@ indices by sorted reviewed COCO category ID. Training streams verified media by 
 from S3 without a local image cache. The parent and child MLflow runs record
 `dataset_name`, `dataset_version`, and `dataset_manifest_sha256`.
 
-Both trainers learn from `train` and check progress on `test`. MLflow records
-`dataset_split=test` so a resumed run cannot silently switch splits. If a
-release has no Test samples for that model, the trainer keeps using
-`validation` internally. In that case, use a separate dataset for checkpoint
-evaluation.
+Both trainers learn from `train` and monitor progress on `test`. If either split
+has no samples for the selected model, the workflow stops before GPU training.
+The `validation` split stays available for checkpoint evaluation. MLflow records
+`dataset_split=test` to prevent resuming a run that used a different split.
 
 Leave the release parameters empty to use the existing PVC dataset inputs.
 
