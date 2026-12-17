@@ -49,6 +49,30 @@ class ClassifierEvaluationTest(unittest.TestCase):
         self.assertEqual(indices, [0, 1])
         self.assertEqual(matching["dataset_only_classes"], [])
 
+    def test_numeric_labels_take_priority_over_folder_prefixes(self):
+        names = ["1 wheat", "2 wheat", "123", "04 barley"]
+        mapping, _, report = evaluator.match_classes(
+            [{"label": i} for i in range(4)], names,
+            model_config(["2 wheat", "123", "barley", "1 wheat"]),
+        )
+        self.assertEqual(mapping, {0: 3, 1: 0, 2: 1, 3: 2})
+        self.assertEqual(report["matched_classes"], ["1 wheat", "2 wheat", "123", "barley"])
+
+    def test_numbered_model_label_requires_a_unique_match(self):
+        data = [{"label": 0}]
+        mapping, _, _ = evaluator.match_classes(data, ["Avena"], model_config(["01 Avena"]))
+        self.assertEqual(mapping, {0: 0})
+        with self.assertRaisesRegex(ValueError, "Ambiguous"):
+            evaluator.match_classes(data, ["Avena"], model_config(["01 Avena", "02 Avena"]))
+
+        with self.assertRaisesRegex(ValueError, "No matching"):
+            evaluator.match_classes(data, ["1 wheat"], model_config(["2 wheat"]))
+
+    def test_release_reader_stays_in_the_main_process(self):
+        argv = ["evaluate", "--model_path", "model", "--validation-release", "{}", "--num_workers", "1"]
+        with patch.object(sys, "argv", argv), self.assertRaisesRegex(ValueError, "num_workers 0"):
+            evaluator.main()
+
     def test_collisions_are_rejected_on_either_side(self):
         for dataset_names, model_names in [
             (["Alpha-beta", "alpha_beta"], ["Alpha beta"]),

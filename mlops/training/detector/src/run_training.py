@@ -7,6 +7,12 @@ import sys
 from contextlib import ExitStack
 from pathlib import Path
 
+from dataset_release.training import (
+    ReleaseInput,
+    add_release_arguments,
+    check_training_release,
+)
+
 # Resolve shared training code both in the checkout and in the image.
 training_root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(training_root))
@@ -18,11 +24,6 @@ from training_options import (  # noqa: E402
     input_path,
     profile_int,
     training_parser,
-)
-from training_release import (  # noqa: E402
-    ReleaseInput,
-    add_release_arguments,
-    check_training_release,
 )
 from training_runtime import execute_training  # noqa: E402
 
