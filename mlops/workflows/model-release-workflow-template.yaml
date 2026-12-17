@@ -26,8 +26,10 @@ spec:
         description: JSON array of checkpoint names already evaluated in MLflow.
       - name: mlflow-run-id
         description: Parent MLflow run for checkpoint and converted-model results.
-      - name: validation-input
-        description: External image directory or detector dataset config below inputs.
+      - name: resolved-evaluation-sets
+        description: Nonempty JSON list from verify-dataset-release. A training-only run produces [] and cannot be released.
+      - name: checkpoint-results
+        value: "[]"
       - name: gpu-node
         value: ai-lab-1
         enum: [ai-lab-1, ai-lab-2, ai-lab-3]
@@ -43,13 +45,17 @@ spec:
           - name: training-run
           - name: checkpoints
           - name: mlflow-run-id
-          - name: validation-input
+          - name: resolved-evaluation-sets
+          - name: checkpoint-results
+            default: "[]"
           - name: gpu-node
       steps:
         - - name: choose-checkpoint
             template: checkpoint-review
             arguments:
               parameters:
+                - name: results
+                  value: "{{inputs.parameters.checkpoint-results}}"
                 - name: checkpoint
                   value: "{{=toJson({'enum': sprig.concat(sprig.list('none'), jsonpath(inputs.parameters.checkpoints, '$'))})}}"
         - - name: check-selection
@@ -90,8 +96,10 @@ spec:
                   value: "{{steps.choose-checkpoint.outputs.parameters.quantize}}"
                 - name: device
                   value: "{{steps.choose-checkpoint.outputs.parameters.device}}"
-                - name: validation-input
-                  value: "{{inputs.parameters.validation-input}}"
+                - name: resolved-evaluation-sets
+                  value: "{{inputs.parameters.resolved-evaluation-sets}}"
+                - name: checkpoint-results
+                  value: "{{inputs.parameters.checkpoint-results}}"
                 - name: gpu-node
                   value: "{{inputs.parameters.gpu-node}}"
 
@@ -99,6 +107,8 @@ spec:
       suspend: {}
       inputs:
         parameters:
+          - name: results
+            description: Candidate scores and MLflow report references for each evaluation set.
           - name: checkpoint
             description: Choose one evaluated checkpoint to release, or none to finish.
           - name: quantize
@@ -170,7 +180,8 @@ spec:
           - name: quantize
           - name: device
           - name: mlflow-run-id
-          - name: validation-input
+          - name: resolved-evaluation-sets
+          - name: checkpoint-results
           - name: gpu-node
       steps:
         - - name: export
@@ -207,8 +218,8 @@ spec:
                   value: "{{inputs.parameters.checkpoint}}"
                 - name: mlflow-run-id
                   value: "{{inputs.parameters.mlflow-run-id}}"
-                - name: validation-input
-                  value: "{{inputs.parameters.validation-input}}"
+                - name: resolved-evaluation-sets
+                  value: "{{inputs.parameters.resolved-evaluation-sets}}"
                 - name: gpu-node
                   value: "{{inputs.parameters.gpu-node}}"
                 - name: device
@@ -232,8 +243,8 @@ spec:
                   value: "{{inputs.parameters.checkpoint}}"
                 - name: mlflow-run-id
                   value: "{{inputs.parameters.mlflow-run-id}}"
-                - name: validation-input
-                  value: "{{inputs.parameters.validation-input}}"
+                - name: resolved-evaluation-sets
+                  value: "{{inputs.parameters.resolved-evaluation-sets}}"
                 - name: gpu-node
                   value: "{{inputs.parameters.gpu-node}}"
                 - name: device
@@ -257,8 +268,8 @@ spec:
                   value: "{{inputs.parameters.checkpoint}}"
                 - name: mlflow-run-id
                   value: "{{inputs.parameters.mlflow-run-id}}"
-                - name: validation-input
-                  value: "{{inputs.parameters.validation-input}}"
+                - name: resolved-evaluation-sets
+                  value: "{{inputs.parameters.resolved-evaluation-sets}}"
                 - name: gpu-node
                   value: "{{inputs.parameters.gpu-node}}"
                 - name: device
@@ -269,6 +280,14 @@ spec:
                   value: browser/model_browser.fp16.onnx
         - - name: review-publication
             template: publication-review
+            arguments:
+              parameters:
+                - name: fp32-results
+                  value: "{{steps.evaluate-fp32.outputs.result}}"
+                - name: int8-results
+                  value: "{{=inputs.parameters.quantize == 'true' ? steps['evaluate-int8'].outputs.result : 'Skipped'}}"
+                - name: browser-results
+                  value: "{{=inputs.parameters['model-kind'] == 'classifier' ? steps['evaluate-browser'].outputs.result : 'Skipped'}}"
         - - name: publish-fp32
             template: publish
             when: "{{=steps['review-publication'].outputs.parameters.approve == 'yes'}}"
@@ -286,6 +305,8 @@ spec:
                   value: "{{inputs.parameters.checkpoint}}"
                 - name: mlflow-run-id
                   value: "{{inputs.parameters.mlflow-run-id}}"
+                - name: checkpoint-results
+                  value: "{{inputs.parameters.checkpoint-results}}"
                 - name: browser
                   value: "false"
                 - name: quantize
@@ -311,6 +332,8 @@ spec:
                   value: "{{inputs.parameters.checkpoint}}"
                 - name: mlflow-run-id
                   value: "{{inputs.parameters.mlflow-run-id}}"
+                - name: checkpoint-results
+                  value: "{{inputs.parameters.checkpoint-results}}"
                 - name: browser
                   value: "true"
                 - name: quantize
@@ -328,7 +351,7 @@ spec:
           - name: training-run
           - name: checkpoint
           - name: mlflow-run-id
-          - name: validation-input
+          - name: resolved-evaluation-sets
           - name: gpu-node
           - name: device
           - name: variant
@@ -379,39 +402,34 @@ spec:
         imagePullPolicy: >-
           {{=inputs.parameters['trainer-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
         workingDir: /inputs
-        command: [sh, -ec]
+        command: [python, -m, evaluation_runtime]
         args:
-          - |
-            if [ "$1" = classifier ]; then
-              set -- python -m validation_classifier --model_path "$2" \
-                --test_data_path "$3" --output_path "$4" \
-                --onnx_path "$5" --device "$6"
-            else
-              set -- python -m validation_detector --model_path "$2" \
-                --config_path "$3" --output_dir "$4" \
-                --onnx_path "$5" --device "$6"
-            fi
-            exec python -m evaluation_runtime \
-              --parent-run-id "$RELEASE_PARENT_RUN_ID" \
-              --checkpoint "$RELEASE_CHECKPOINT" \
-              --output-dir "$RELEASE_EVALUATION_DIR" -- "$@"
-          - evaluate
+          - --parent-run-id
+          - "{{inputs.parameters.mlflow-run-id}}"
+          - --checkpoint
+          - "{{inputs.parameters.checkpoint}}"
+          - --output-dir
+          - "/exports/{{workflow.name}}/evaluation/{{inputs.parameters.variant}}"
+          - --kind
           - "{{inputs.parameters.model-kind}}"
+          - --model-path
           - "/checkpoint/{{inputs.parameters.checkpoint}}"
-          - "/inputs/{{inputs.parameters.validation-input}}"
-          - "/exports/{{workflow.name}}/evaluation/{{inputs.parameters.variant}}/reports"
+          - --sets
+          - "{{inputs.parameters.resolved-evaluation-sets}}"
+          - --variant
+          - "{{inputs.parameters.variant}}"
+          - --onnx-path
           - "/exports/{{workflow.name}}/{{inputs.parameters.onnx-file}}"
+          - --device
           - "{{inputs.parameters.device}}"
         envFrom:
           - secretRef:
+              name: nachet-training-dataset-release
+              # Standalone releases evaluating only external files need no dataset credentials.
+              optional: true
+          - secretRef:
               name: nachet-training-s3
         env:
-          - name: RELEASE_PARENT_RUN_ID
-            value: "{{inputs.parameters.mlflow-run-id}}"
-          - name: RELEASE_CHECKPOINT
-            value: "{{inputs.parameters.checkpoint}}"
-          - name: RELEASE_EVALUATION_DIR
-            value: "/exports/{{workflow.name}}/evaluation/{{inputs.parameters.variant}}"
           - name: HF_HOME
             value: /scratch/huggingface
           - name: HF_HUB_OFFLINE
@@ -447,6 +465,9 @@ spec:
       suspend: {}
       inputs:
         parameters:
+          - name: fp32-results
+          - name: int8-results
+          - name: browser-results
           - name: approve
             default: "no"
             enum: ["no", "yes"]
@@ -490,6 +511,7 @@ spec:
           - name: training-run
           - name: checkpoint
           - name: mlflow-run-id
+          - name: checkpoint-results
           - name: browser
           - name: quantize
           - name: repo-id
@@ -537,11 +559,16 @@ spec:
               set -- "$@" --browser --evaluation /tmp/browser-metrics.json
             else
               cp "$RELEASE_REPORTS/fp32/reports/$RELEASE_METRICS" /tmp/fp32-metrics.json
-              set -- "$@" --evaluation /tmp/fp32-metrics.json
               if [ "$RELEASE_QUANTIZE" = true ]; then
                 cp "$RELEASE_REPORTS/int8/reports/$RELEASE_METRICS" /tmp/int8-metrics.json
-                set -- "$@" /tmp/int8-metrics.json --include-int8
+                set -- "$@" --include-int8 --evaluation /tmp/fp32-metrics.json /tmp/int8-metrics.json
+              else
+                set -- "$@" --evaluation /tmp/fp32-metrics.json
               fi
+            fi
+            if [ -n "$CHECKPOINT_RESULTS" ] && [ "$CHECKPOINT_RESULTS" != '[]' ]; then
+              printf '%s\n' "$CHECKPOINT_RESULTS" > /tmp/checkpoint-results.json
+              set -- "$@" /tmp/checkpoint-results.json
             fi
             exec "$@"
           - publish
@@ -550,6 +577,8 @@ spec:
           - "/inputs/{{inputs.parameters.model-card}}"
           - "{{inputs.parameters.repo-id}}"
         env:
+          - name: CHECKPOINT_RESULTS
+            value: "{{inputs.parameters.checkpoint-results}}"
           - name: RELEASE_BROWSER
             value: "{{inputs.parameters.browser}}"
           - name: RELEASE_QUANTIZE
