@@ -3,17 +3,13 @@
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from dataset_release.training import (
-    ReleaseInput,
-    check_training_release,
-    load_training_release,
-    released_validation,
-)
+from dataset_release.training import load_training_release, released_validation
+from dataset_release.training_release import ReleaseInput, check_training_release
 from training_runtime import _record_training_data
 
 
 class TrainingReleaseTests(unittest.TestCase):
-    @patch("dataset_release.training._open_release")
+    @patch("dataset_release.training_release.open_release")
     def test_preflight_and_trainer_use_the_same_release_split(self, open_release):
         pin = ReleaseInput("sample", "v1", "a" * 64, "datasets")
         reader = Mock(categories={0: "Avena"})
@@ -56,7 +52,7 @@ class TrainingReleaseTests(unittest.TestCase):
                 continuing=True,
             )
 
-    @patch("dataset_release.training._open_release")
+    @patch("dataset_release.training_release.open_release")
     def test_evaluation_reads_only_validation_and_closes_storage(self, open_release):
         from io import BytesIO
         from pathlib import Path

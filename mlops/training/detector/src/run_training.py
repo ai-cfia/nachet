@@ -7,7 +7,7 @@ import sys
 from contextlib import ExitStack
 from pathlib import Path
 
-from dataset_release.training import (
+from dataset_release.training_release import (
     ReleaseInput,
     add_release_arguments,
     check_training_release,

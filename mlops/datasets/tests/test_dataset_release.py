@@ -39,6 +39,7 @@ from dataset_release.contract import (
     canonical_json,
     sha256,
 )
+from dataset_release.errors import ConfigurationError
 from dataset_release.fiftyone_export import ImageMembership, remap_coco
 from dataset_release.providers import create_dataset_blob_storage_client
 from dataset_release.providers import s3 as s3_client
@@ -930,6 +931,138 @@ async def test_cli_publishes_database_release_and_exports_manifest(
     assert document["schema_version"] == 2
     assert "settings" not in document["conversion"]
     assert storage.close.call_count == 2
+
+
+def verify_training_args(spec, manifest_sha256, kind):
+    return cli.parse_args(
+        [
+            "verify-training",
+            spec.name,
+            spec.version,
+            "--expected-manifest-sha256",
+            manifest_sha256,
+            "--kind",
+            kind,
+        ]
+    )
+
+
+@pytest.fixture
+def training_cli_env(release_env, monkeypatch):
+    """Point the CLI at the test registry, storage and the Secret's default bucket."""
+    controller, storage, sessions = release_env
+    monkeypatch.setenv("DATASET_DATABASE_URL", str(sessions.kw["bind"].url))
+    monkeypatch.setenv("DATASET_CONTAINER", "datasets")
+    monkeypatch.delenv("DATASET_BLOB_PROVIDER", raising=False)
+    monkeypatch.setattr(BlobStorageAdapter, "from_environment", lambda: storage)
+    storage.close = Mock()
+    return controller, storage
+
+
+@pytest.mark.asyncio
+async def test_cli_verifies_training_release_identity_and_media(training_cli_env):
+    controller, storage = training_cli_env
+    spec = specification(storage)
+    registration = await controller.publish_release(spec)
+    pin = registration.manifest_sha256
+
+    for kind in ("detector", "classifier"):
+        result = await cli.run_dataset_release_command(
+            verify_training_args(spec, pin, kind)
+        )
+        assert result["dataset_release_id"] == str(registration.id)
+        assert result["dataset_manifest_sha256"] == pin
+        assert result["dataset_split"] == "test"
+    assert storage.close.call_count == 2
+
+    with pytest.raises(ReleaseConflict, match="Pinned release differs"):
+        await cli.run_dataset_release_command(
+            verify_training_args(spec, "b" * 64, "detector")
+        )
+    # Training streams media without rechecking it, so preflight reads every file.
+    held_out = spec.coco.images[1]
+    storage.objects["datasets", held_out.file_name] = b"corrupt"
+    with pytest.raises(ReleaseConflict, match="Object checksum/size mismatch"):
+        await cli.run_dataset_release_command(
+            verify_training_args(spec, pin, "detector")
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "message"),
+    [
+        ("detector", "no reviewed bounding boxes in the train split"),
+        ("classifier", "not classifier-ready"),
+    ],
+)
+async def test_cli_rejects_release_without_training_labels(
+    training_cli_env, kind, message
+):
+    controller, storage = training_cli_env
+    spec = specification(storage, crops=False).model_dump(mode="json")
+    spec["coco"]["annotations"] = []
+    spec = ReleaseSpec.model_validate(spec)
+    registration = await controller.publish_release(spec)
+
+    with pytest.raises(ReleaseNotReady, match=message):
+        await cli.run_dataset_release_command(
+            verify_training_args(spec, registration.manifest_sha256, kind)
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["detector", "classifier"])
+async def test_cli_rejects_release_without_a_training_split(training_cli_env, kind):
+    controller, storage = training_cli_env
+    spec = specification(storage).model_dump(mode="json")
+    spec["coco"]["images"][2]["split"] = "train"
+    spec = ReleaseSpec.model_validate(spec)
+    registration = await controller.publish_release(spec)
+
+    with pytest.raises(ReleaseNotReady, match=f"no {kind} samples in the test split"):
+        await cli.run_dataset_release_command(
+            verify_training_args(spec, registration.manifest_sha256, kind)
+        )
+
+
+@pytest.mark.asyncio
+async def test_cli_verify_training_requires_s3_and_a_container(monkeypatch):
+    monkeypatch.setattr(
+        Settings,
+        "from_environment",
+        Mock(side_effect=AssertionError("No registry access expected")),
+    )
+    args = cli.parse_args(
+        [
+            "verify-training",
+            "seeds",
+            "v1",
+            "--expected-manifest-sha256",
+            "a" * 64,
+            "--kind",
+            "detector",
+        ]
+    )
+    monkeypatch.delenv("DATASET_CONTAINER", raising=False)
+    with pytest.raises(ConfigurationError, match="DATASET_CONTAINER"):
+        await cli.run_dataset_release_command(args)
+    monkeypatch.setenv("DATASET_CONTAINER", "datasets")
+    monkeypatch.setenv("DATASET_BLOB_PROVIDER", "azure")
+    with pytest.raises(ConfigurationError, match="S3 storage provider"):
+        await cli.run_dataset_release_command(args)
+
+
+def test_cli_verify_training_requires_a_pin_and_model_kind(capsys):
+    for missing in ("--expected-manifest-sha256", "--kind"):
+        args = ["verify-training", "seeds", "v1"]
+        if missing != "--expected-manifest-sha256":
+            args += ["--expected-manifest-sha256", "a" * 64]
+        if missing != "--kind":
+            args += ["--kind", "detector"]
+        with pytest.raises(SystemExit):
+            cli.parse_args(args)
+        assert missing in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

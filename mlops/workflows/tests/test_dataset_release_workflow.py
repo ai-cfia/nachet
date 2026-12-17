@@ -25,13 +25,46 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 spec = yaml.safe_load(path.read_text())["spec"]
                 templates = {item["name"]: item for item in spec["templates"]}
                 steps = templates[spec["entrypoint"]]["steps"]
-                self.assertEqual(steps[0][0]["template"], "verify-dataset-release")
-                self.assertEqual(steps[1][0]["template"], "initialize-run")
-                self.assertEqual(steps[2][0]["template"], "train")
+                self.assertEqual(
+                    [group[0]["template"] for group in steps[:4]],
+                    [
+                        "verify-dataset-release",
+                        "check-evaluation-sets",
+                        "initialize-run",
+                        "train",
+                    ],
+                )
                 self.assertNotIn("continueOn", steps[0][0])
+                self.assertNotIn("continueOn", steps[1][0])
                 self.assertNotIn("download-base-model", templates)
-                preflight = templates["verify-dataset-release"]["container"]
+                release_check = templates["verify-dataset-release"]["container"]
+                preflight = templates["check-evaluation-sets"]["container"]
                 train = templates["train"]["container"]
+                self.assertEqual(
+                    release_check["image"], "{{workflow.parameters.dataset-image}}"
+                )
+                self.assertIn("dataset-image", release_check["imagePullPolicy"])
+                self.assertEqual(
+                    release_check["command"], ["python", "-m", "dataset_release"]
+                )
+                self.assertEqual(
+                    release_check["args"],
+                    [
+                        "--container",
+                        "{{workflow.parameters.dataset-container}}",
+                        "verify-training",
+                        "{{workflow.parameters.dataset-name}}",
+                        "{{workflow.parameters.dataset-version}}",
+                        "--expected-manifest-sha256",
+                        "{{workflow.parameters.expected-manifest-sha256}}",
+                        "--kind",
+                        kind,
+                    ],
+                )
+                self.assertEqual(
+                    [mount["mountPath"] for mount in release_check["volumeMounts"]],
+                    ["/tmp"],
+                )
                 self.assertEqual(preflight["image"], train["image"])
                 self.assertEqual(
                     preflight["command"], ["python", "-m", "evaluation_inputs"]
@@ -42,7 +75,10 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                     {f"--{name}" for name in (*identity, "dataset-container")}
                     | {"--sets-output", "--evaluation-sets"},
                 )
-                self.assertNotIn("nvidia.com/gpu", str(preflight.get("resources", {})))
+                for container in (release_check, preflight):
+                    self.assertNotIn(
+                        "nvidia.com/gpu", str(container.get("resources", {}))
+                    )
                 self.assertEqual(train["resources"]["requests"]["nvidia.com/gpu"], "1")
                 defaults = {
                     parameter["name"]: parameter.get("value")
@@ -50,6 +86,10 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 }
                 self.assertEqual(defaults["model-source"], "")
                 self.assertEqual(defaults["evaluation-sets"], "[]")
+                self.assertEqual(
+                    defaults["dataset-image"],
+                    "ghcr.io/ai-cfia/nachet-dataset-release:main",
+                )
                 args = preflight["args"]
                 self.assertEqual(
                     args[args.index("--evaluation-sets") + 1],
@@ -58,6 +98,8 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 self.assertNotIn("--evaluation-sets", train["args"])
                 evaluate, release = steps[-2][0], steps[-1][0]
                 self.assertEqual(evaluate["when"], release["when"])
+                # Without evaluation sets, no CPU pod pulls the trainer image.
+                self.assertEqual(steps[1][0]["when"], evaluate["when"])
                 self.assertIn("evaluation-sets", evaluate["when"])
                 for step, key in (
                     (evaluate, "evaluation-sets"),
@@ -69,7 +111,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                     }
                     self.assertEqual(
                         params[key],
-                        "{{steps.verify-dataset-release.outputs.parameters.evaluation-sets}}",
+                        "{{steps.check-evaluation-sets.outputs.parameters.evaluation-sets}}",
                     )
                 self.assertEqual(
                     params["checkpoint-results"],
@@ -115,6 +157,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                     "/inputs", [m["mountPath"] for m in train["volumeMounts"]]
                 )
                 for container in (
+                    release_check,
                     preflight,
                     train,
                     templates["evaluate-checkpoint"]["container"],

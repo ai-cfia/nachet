@@ -357,6 +357,19 @@ the release: bounding-box/class availability, class count, and counts of images
 with one or multiple reviewed objects. Negative images count in neither object
 count. `inspect` returns these statistics, descriptive metadata and split counts.
 
+Before training, `verify-training` checks the pinned release, every media file
+and the splits the selected trainer reads: `train` and `test`. Detector releases
+also need reviewed bounding boxes in `train`; classifier releases need crops.
+It prints the identity that training records in MLflow. Both training workflows
+run this command on the dataset release image before they start a trainer pod.
+`--container` defaults to `DATASET_CONTAINER`.
+
+```bash
+uv run python -m dataset_release --container training-datasets \
+  verify-training reviewed-seeds v1 \
+  --expected-manifest-sha256 <saved-manifest-sha256> --kind detector
+```
+
 Generate JSON only when a consumer needs it:
 
 ```bash

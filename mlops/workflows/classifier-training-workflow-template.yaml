@@ -18,6 +18,11 @@ spec:
       - name: export-image
         description: Full export image reference. Use a digest to pin the build.
         value: ghcr.io/ai-cfia/nachet-export:main
+      - name: dataset-image
+        description: >-
+          Full dataset release image reference for release preflight.
+          Use a digest to pin the build.
+        value: ghcr.io/ai-cfia/nachet-dataset-release:main
       - name: dataset-name
         description: Reviewed dataset release name.
       - name: dataset-version
@@ -129,6 +134,9 @@ spec:
       steps:
         - - name: verify-dataset-release
             template: verify-dataset-release
+        - - name: check-evaluation-sets
+            template: check-evaluation-sets
+            when: "{{=len(fromJSON(workflow.parameters['evaluation-sets'])) > 0}}"
         - - name: initialize-run
             template: initialize-run
         - - name: train
@@ -184,7 +192,7 @@ spec:
             arguments:
               parameters:
                 - name: evaluation-sets
-                  value: "{{steps.verify-dataset-release.outputs.parameters.evaluation-sets}}"
+                  value: "{{steps.check-evaluation-sets.outputs.parameters.evaluation-sets}}"
                 - name: checkpoint
                   value: "{{item}}"
                 - name: mlflow-run-id
@@ -209,7 +217,7 @@ spec:
                 - name: mlflow-run-id
                   value: "{{steps.initialize-run.outputs.parameters.mlflow-run-id}}"
                 - name: resolved-evaluation-sets
-                  value: "{{steps.verify-dataset-release.outputs.parameters.evaluation-sets}}"
+                  value: "{{steps.check-evaluation-sets.outputs.parameters.evaluation-sets}}"
                 - name: checkpoint-results
                   value: "{{steps.evaluate-checkpoints.outputs.result}}"
                 - name: gpu-node
@@ -235,6 +243,38 @@ spec:
                 {{steps.check-checkpoint-selections.outputs.parameters.selected-checkpoints}}
 
     - name: verify-dataset-release
+      container:
+        image: "{{workflow.parameters.dataset-image}}"
+        imagePullPolicy: >-
+          {{=workflow.parameters['dataset-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
+        command: [python, -m, dataset_release]
+        args:
+          - --container
+          - "{{workflow.parameters.dataset-container}}"
+          - verify-training
+          - "{{workflow.parameters.dataset-name}}"
+          - "{{workflow.parameters.dataset-version}}"
+          - --expected-manifest-sha256
+          - "{{workflow.parameters.expected-manifest-sha256}}"
+          - --kind
+          - classifier
+        envFrom:
+          - secretRef:
+              name: nachet-training-dataset-release
+        resources:
+          requests: {cpu: 250m, memory: 512Mi}
+          limits: {cpu: "2", memory: 2Gi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
+          readOnlyRootFilesystem: true
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+
+    - name: check-evaluation-sets
       outputs:
         parameters:
           - name: evaluation-sets

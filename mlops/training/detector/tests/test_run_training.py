@@ -1,4 +1,5 @@
 from argparse import Namespace
+import json
 import os
 import shlex
 import subprocess
@@ -23,13 +24,35 @@ import runpy
 import sys
 from unittest.mock import patch
 
+
+def check_training_release(release, kind, *, verify_media):
+    # Report the preflight call without opening a registry or object store.
+    print(f"preflight {kind} verify_media={verify_media}", file=sys.stderr)
+    return {"dataset_release_id": "pinned", "dataset_split": "test"}
+
+
 script, model = sys.argv[1:3]
 sys.path.insert(0, str(Path(script).resolve().parents[2]))
 sys.argv = [script, *sys.argv[3:]]
-with patch("stage_training_model.base_model_directory", return_value=nullcontext(Path(model))):
+with (
+    patch("stage_training_model.base_model_directory", return_value=nullcontext(Path(model))),
+    patch("dataset_release.training_release.check_training_release", check_training_release),
+):
     runpy.run_path(script, run_name="__main__")
 """
 MODEL_SOURCE = "s3://test-model-bucket/fixtures/checkpoint/"
+RELEASE_PIN = {
+    "name": "reviewed-seeds",
+    "version": "v1",
+    "manifest_sha256": "a" * 64,
+    "container": "datasets",
+}
+RELEASE_ARGS = (
+    "--dataset-name", RELEASE_PIN["name"],
+    "--dataset-version", RELEASE_PIN["version"],
+    "--expected-manifest-sha256", RELEASE_PIN["manifest_sha256"],
+    "--dataset-container", RELEASE_PIN["container"],
+)
 
 
 class EmptyRunPage(list):
@@ -162,6 +185,20 @@ class RunTrainingTest(unittest.TestCase):
                     client.log_batch.assert_not_called()
                     client.log_param.assert_not_called()
                     client.update_run.assert_not_called()
+
+    def test_pinned_release_runs_preflight_and_local_inputs_skip_it(self):
+        local = self.run_dry()
+        self.assertEqual(local.returncode, 0, local.stderr)
+        self.assertNotIn("preflight", local.stderr)
+
+        released = self.run_dry(*RELEASE_ARGS)
+        self.assertEqual(released.returncode, 0, released.stderr)
+        self.assertIn("preflight detector verify_media=True", released.stderr)
+        command = shlex.split(released.stdout)
+        self.assertEqual(
+            json.loads(self.command_value(command, "--dataset_release")), RELEASE_PIN
+        )
+        self.assertNotIn("--dataset_config", command)
 
     def test_relative_paths_remain_absolute_in_trainer_command(self):
         result = subprocess.run(
