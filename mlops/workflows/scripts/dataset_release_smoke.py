@@ -139,7 +139,7 @@ async def seed_fixture(controller: DatasetController, name: str) -> dict:
             name=name,
             version=VERSION,
             author=AUTHOR,
-            conversion={"code_revision": "argo-smoke-v1", "settings": {"mode": "RGB"}},
+            conversion={"code_revision": "argo-smoke-v1"},
             generate_crops=True,
         )
     )

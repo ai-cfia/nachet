@@ -93,7 +93,7 @@ class ValidationConfig:
     """Configuration for detector validation."""
 
     # Required paths
-    config_path: Path
+    config_path: Path | None
     """Path to YAML config file with validation data sources."""
 
     model_path: Path
@@ -131,6 +131,8 @@ class ValidationConfig:
 
     onnx_path: Optional[Path] = None
     """Converted artifact from model_path, evaluated instead of the checkpoint."""
+
+    validation_release: dict | None = None
 
 
 # =============================================================================
@@ -792,6 +794,13 @@ class DetectorValidator:
         Populates self._dataset, self._categories, self._images,
         and self._annotations_by_image.
         """
+        if self.config.validation_release is not None:
+            from dataset_release.training import released_validation
+
+            with released_validation("detector", self.config.validation_release) as (data, categories):
+                self._dataset, self._categories = data, categories
+                self._index_images()
+            return
         sources, include_classes, single_category, single_category_name = (
             load_validation_config(self.config.config_path)
         )
@@ -877,7 +886,9 @@ class DetectorValidator:
             f"Categories ({len(self._categories)}): {list(self._categories.values())[:5]}..."
         )
 
-        # Build legacy data structures
+        self._index_images()
+
+    def _index_images(self) -> None:
         self._images = {}
         self._annotations_by_image = {}
         all_annotations = []
@@ -896,7 +907,7 @@ class DetectorValidator:
 
             self._images[img_id] = {
                 "id": img_id,
-                "file_name": Path(img_path).name if img_path else str(idx),
+                "file_name": Path(img_path).name if img_path else str(record.get("image_id", idx)),
                 "width": record["width"],
                 "height": record["height"],
                 "source_dir": Path(img_path).parent if img_path else Path("."),
@@ -3500,10 +3511,14 @@ def get_parser() -> argparse.ArgumentParser:
         description="Validate object detection model against COCO-format data."
     )
 
-    parser.add_argument(
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument(
+        "--validation-release", type=json.loads,
+        help="Use Validation from a release JSON with name, version, manifest_sha256 and container.",
+    )
+    source.add_argument(
         "--config_path",
         type=str,
-        required=True,
         help="Path to YAML config file with validation data sources.",
     )
     parser.add_argument(
@@ -3581,7 +3596,8 @@ def main():
     args = parser.parse_args()
 
     config = ValidationConfig(
-        config_path=Path(args.config_path),
+        config_path=Path(args.config_path) if args.config_path else None,
+        validation_release=args.validation_release,
         model_path=Path(args.model_path),
         onnx_path=args.onnx_path,
         processor_path=Path(args.processor_path) if args.processor_path else None,
@@ -3603,7 +3619,11 @@ def main():
     print("VALIDATION SUMMARY")
     print("=" * 60)
     print(f"Model: {config.model_path.name}")
-    print(f"Config: {config.config_path}")
+    if config.validation_release is not None:
+        pin = config.validation_release
+        print(f"Validation release: {pin['name']}/{pin['version']}")
+    else:
+        print(f"Config: {config.config_path}")
     print(f"\nImages evaluated: {results.overall.num_images}")
     print(f"Confidence threshold: {config.confidence_threshold}")
     print(f"IoU threshold: {config.iou_threshold}")

@@ -1537,7 +1537,7 @@ dev = [
 
 [[package]]
 name = "nachet-dataset-release"
-version = "0.2.0"
+version = "0.2.1"
 source = { editable = "." }
 dependencies = [
     { name = "aiosqlite" },
@@ -1557,6 +1557,11 @@ dependencies = [
     { name = "sqlalchemy", extra = ["asyncio"] },
 ]
 
+[package.optional-dependencies]
+training = [
+    { name = "datasets" },
+]
+
 [package.dev-dependencies]
 dev = [
     { name = "datasets" },
@@ -1573,6 +1578,7 @@ requires-dist = [
     { name = "azure-core", specifier = ">=1.30,<2" },
     { name = "boto3", specifier = ">=1.40.55,<2" },
     { name = "botocore", specifier = ">=1.40.55,<2" },
+    { name = "datasets", marker = "extra == 'training'", specifier = "==4.4.1" },
     { name = "fiftyone", specifier = "==1.22.1" },
     { name = "loguru", specifier = ">=0.7.3,<1" },
     { name = "nachet-blob", editable = "../blob" },
@@ -1584,6 +1590,7 @@ requires-dist = [
     { name = "python-dotenv", specifier = ">=1.2.2,<2" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.43,<3" },
 ]
+provides-extras = ["training"]
 
 [package.metadata.requires-dev]
 dev = [

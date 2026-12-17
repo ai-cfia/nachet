@@ -32,7 +32,7 @@ sns.set_style("whitegrid")
 
 def strip_class_prefix(name):
     """Strip leading numbers and whitespace from a folder class name."""
-    return re.sub(r"^\d+\s*", "", name.strip())
+    return re.sub(r"^\d+\s*", "", name.strip()) or name.strip()
 
 
 def normalize_class_name(name):
@@ -91,6 +91,13 @@ def load_test_data(test_data_path):
     return val_ds, dataset_class_names
 
 
+def sample_labels(data):
+    # Reading the label column must not download every released PNG.
+    if hasattr(data, "with_format"):
+        return data.with_format(None)["label"]
+    return [row["label"] for row in data]
+
+
 def match_classes(val_ds, dataset_class_names, model):
     """Map folder labels to model IDs and report skipped dataset classes."""
     model_id2label = {int(index): name for index, name in model.config.id2label.items()}
@@ -102,31 +109,32 @@ def match_classes(val_ds, dataset_class_names, model):
     print(f"\nModel Classes ({len(model_class_names)}): {model_class_names}")
     print(f"Dataset Classes ({num_dataset_classes}): {dataset_class_names}")
 
-    # Report original folder names when normalization makes two labels identical.
-    raw_names = dataset_class_names
-    if hasattr(val_ds, "features"):
-        raw_names = val_ds.features["label"].names
-    dataset_normalized = {}
-    for index, name in enumerate(dataset_class_names):
-        key = normalize_class_name(name)
-        if key in dataset_normalized:
-            other = dataset_normalized[key]
-            raise ValueError(
-                "Dataset class names collide after prefix stripping and normalization: "
-                f"{raw_names[other]!r} ({dataset_class_names[other]!r}) and "
-                f"{raw_names[index]!r} ({name!r})"
-            )
-        dataset_normalized[key] = index
-    model_normalized = {}
-    for index, name in enumerate(model_class_names):
-        key = normalize_class_name(name)
-        if key in model_normalized:
-            other = model_normalized[key]
-            raise ValueError(
-                "Model class names collide after normalization: "
-                f"{model_class_names[other]!r} and {name!r}"
-            )
-        model_normalized[key] = index
+    def label_index(names, owner, aliases=None):
+        result = {}
+        for index, name in enumerate(names):
+            key = normalize_class_name(name)
+            if aliases is not None and key not in model_normalized:
+                # Only one side may omit a prefix. Keep "1 wheat" and "2 wheat" distinct.
+                key = aliases.get(key, strip_class_prefix(key))
+                if key is None:
+                    raise ValueError(f"Ambiguous numbered model labels for {name!r}")
+            if key in result:
+                raise ValueError(
+                    f"{owner} class names collide after normalization: "
+                    f"{names[result[key]]!r} and {name!r}"
+                )
+            result[key] = index
+        return result
+
+    # Use the original folder names so collisions identify both directories.
+    folders = val_ds.features["label"].names if hasattr(val_ds, "features") else dataset_class_names
+    model_normalized = label_index(model_class_names, "Model")
+    # Prefer full labels. Only a unique numbered alias can match a plain name.
+    aliases = {}
+    for key in model_normalized:
+        short = strip_class_prefix(key)
+        aliases[short] = key if short not in aliases else None
+    dataset_normalized = label_index(folders, "Dataset", aliases)
     dataset_to_model_idx = {}
     matched_classes = []
     dataset_only_classes = []
@@ -135,7 +143,7 @@ def match_classes(val_ds, dataset_class_names, model):
         if ds_name in model_normalized:
             model_idx = model_normalized[ds_name]
             dataset_to_model_idx[ds_idx] = model_idx
-            matched_classes.append(dataset_class_names[ds_idx])
+            matched_classes.append(model_class_names[model_idx])
         else:
             dataset_only_classes.append(dataset_class_names[ds_idx])
     for model_name, model_idx in model_normalized.items():
@@ -153,8 +161,8 @@ def match_classes(val_ds, dataset_class_names, model):
     matched_dataset_indices = list(dataset_to_model_idx.keys())
     print(f"\nFiltering dataset to {len(matched_classes)} matched classes...")
     valid_sample_indices = []
-    for idx in range(len(val_ds)):
-        if val_ds[idx]["label"] in matched_dataset_indices:
+    for idx, label in enumerate(sample_labels(val_ds)):
+        if label in matched_dataset_indices:
             valid_sample_indices.append(idx)
     print(f"Samples after filtering: {len(valid_sample_indices):,} / {len(val_ds):,}")
     if not valid_sample_indices:
@@ -174,21 +182,12 @@ def make_eval_loader(val_ds, valid_sample_indices, processor, batch_size, num_wo
     if num_workers and torch.multiprocessing.get_start_method() != "fork":
         raise ValueError("num_workers > 0 requires fork; use --num_workers 0 with spawn")
 
-    def transform_batch(examples):
-        images = examples["image"]
-        if not isinstance(images, list):
-            images = [images]
-        images = [image.convert("RGB") for image in images]
-        pixel_values = processor(images=images, return_tensors="pt")["pixel_values"]
-        return {"pixel_values": pixel_values, "labels": examples["label"]}
-
     def collate_fn(batch):
-        pixel_values = torch.stack([item["pixel_values"].squeeze(0) for item in batch], dim=0)
-        labels = torch.tensor([item["labels"] for item in batch])
-        return {"pixel_values": pixel_values, "labels": labels}
+        images = [item["image"].convert("RGB") for item in batch]
+        pixel_values = processor(images=images, return_tensors="pt")["pixel_values"]
+        return {"pixel_values": pixel_values, "labels": torch.tensor([item["label"] for item in batch])}
 
-    eval_ds = val_ds.with_transform(transform_batch)
-    eval_subset = Subset(eval_ds, valid_sample_indices)
+    eval_subset = Subset(val_ds, valid_sample_indices)
     eval_loader = torch.utils.data.DataLoader(
         eval_subset,
         batch_size=batch_size,
@@ -247,8 +246,7 @@ def save_sample_images(val_ds, dataset_class_names, output_dir):
     """Save one randomly chosen RGB image per class, alphabetically arranged."""
     num_dataset_classes = len(dataset_class_names)
     indices_by_class = {i: [] for i in range(num_dataset_classes)}
-    for idx in range(len(val_ds)):
-        label = val_ds[idx]["label"]
+    for idx, label in enumerate(sample_labels(val_ds)):
         indices_by_class[label].append(idx)
     samples_by_class = {
         cls: random.choice(indices) for cls, indices in indices_by_class.items()
@@ -590,15 +588,14 @@ def save_mispredictions_plot(all_preds, all_labels, class_metrics, class_names, 
     plt.close(fig)
 
 
-def process_model(model_path, test_data_path, output_path, batch_size, figsize, test_name, processor_path, num_workers, onnx_path=None, device=None):
+def process_model(model_path, validation_data, output_path, batch_size, figsize, test_name, processor_path, num_workers, onnx_path=None, device=None):
     """Evaluate one checkpoint and save its reports."""
     model_path = Path(model_path)
     output_dir = Path(output_path) / test_name if test_name else Path(output_path)
     output_dir.mkdir(parents=True, exist_ok=True)
-    print(f"Validation dir: {test_data_path}")
     print(f"Model path:     {model_path}")
     print(f"Outputs to:     {output_dir}")
-    val_ds, dataset_class_names = load_test_data(test_data_path)
+    val_ds, dataset_class_names = validation_data
     save_sample_images(val_ds, dataset_class_names, output_dir)
     processor, model, device = load_model(model_path, processor_path, onnx_path, device)
     dataset_to_model_idx, valid_sample_indices, matching = match_classes(val_ds, dataset_class_names, model)
@@ -634,7 +631,12 @@ def is_valid_checkpoint_dir(dirname, chkstart, chkend):
 def get_parser():
     parser = argparse.ArgumentParser(description="Evaluate classifier checkpoints with the June notebook reports.")
     parser.add_argument("--model_path", type=str, required=True, help="Checkpoint or parent directory.")
-    parser.add_argument("--test_data_path", type=str, required=True, help="ImageFolder validation directory.")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--test_data_path", help="ImageFolder validation directory.")
+    source.add_argument(
+        "--validation-release", type=json.loads,
+        help="Use Validation from a release JSON with name, version, manifest_sha256 and container.",
+    )
     parser.add_argument("--output_path", type=str, default="output", help="Directory for the eight reports.")
     parser.add_argument("--batch_size", type=int, default=16, help="Inference batch size (notebook: 16).")
     parser.add_argument("--parent", choices=["true", "false"], default="false", help="Process checkpoint subdirectories.")
@@ -660,6 +662,19 @@ def main():
         raise ValueError("chkstart must be no greater than chkend.")
     if args.batch_size <= 0 or args.figsize <= 0 or args.num_workers < 0:
         raise ValueError("batch_size and figsize must be positive; num_workers must be non-negative.")
+    if args.validation_release is not None:
+        from dataset_release.training import released_validation
+
+        if args.num_workers:
+            raise ValueError("Use --num_workers 0 so release storage stays in the current process")
+
+        with released_validation("classifier", args.validation_release) as (data, categories):
+            evaluate_checkpoints(args, (data, list(categories.values())))
+    else:
+        evaluate_checkpoints(args, load_test_data(args.test_data_path))
+
+
+def evaluate_checkpoints(args, validation_data):
     if args.parent == "true":
         checkpoints = [
             subdir for subdir in Path(args.model_path).iterdir()
@@ -669,13 +684,13 @@ def main():
             raise ValueError("No checkpoint directories matched the requested range.")
         for subdir in checkpoints:
             process_model(
-                subdir, args.test_data_path, Path(args.output_path) / subdir.name,
+                subdir, validation_data, Path(args.output_path) / subdir.name,
                 args.batch_size, args.figsize, args.test_name, args.processor_path, args.num_workers,
                 device=args.device,
             )
     else:
         process_model(
-            args.model_path, args.test_data_path, args.output_path,
+            args.model_path, validation_data, args.output_path,
             args.batch_size, args.figsize, args.test_name, args.processor_path, args.num_workers,
             args.onnx_path, args.device,
         )

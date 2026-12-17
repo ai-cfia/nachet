@@ -258,7 +258,7 @@ spec:
         image: "{{workflow.parameters.trainer-image}}"
         imagePullPolicy: >-
           {{=workflow.parameters['trainer-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
-        command: [python, -m, training_release]
+        command: [python, -m, dataset_release.training]
         args:
           - --kind
           - classifier
