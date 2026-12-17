@@ -13,7 +13,7 @@ from datasets import Dataset, DatasetDict, Image
 
 def load_coco_as_hf_dataset(
     images_dir: str,
-    coco_json_path: str,
+    coco_json_path: str | Path | dict,
     train_val_split: float = 0.15,
     seed: int = 42,
     single_category: bool = False,
@@ -27,7 +27,7 @@ def load_coco_as_hf_dataset(
 
     Args:
         images_dir: Directory containing the images
-        coco_json_path: Path to COCO annotations JSON
+        coco_json_path: COCO annotations path or already parsed document
         train_val_split: Validation fraction for COCO without split assignments.
             Between 0 and 1, use declared train and validation splits when
             present and exclude test images. Use 0 for all training or 1 for
@@ -57,9 +57,13 @@ def load_coco_as_hf_dataset(
                     # Extract just the filename from the path
                     reject_set.add(Path(line).name)
 
-    # Load COCO annotations
-    with open(coco_json_path) as f:
-        coco = json.load(f)
+    # Preflight also needs the original image metadata for overlap checks.
+    if isinstance(coco_json_path, dict):
+        coco = coco_json_path
+    else:
+        with open(coco_json_path) as f:
+            coco = json.load(f)
+    annotations = coco["annotations"]
 
     split_indices = None
     if 0.0 < train_val_split < 1.0 and any(
@@ -95,8 +99,8 @@ def load_coco_as_hf_dataset(
 
         # Filter annotations to only valid category IDs
         valid_cat_ids = set(coco_categories.keys())
-        coco["annotations"] = [
-            ann for ann in coco["annotations"] if ann["category_id"] in valid_cat_ids
+        annotations = [
+            ann for ann in annotations if ann["category_id"] in valid_cat_ids
         ]
 
     if single_category:
@@ -112,7 +116,7 @@ def load_coco_as_hf_dataset(
 
     # Group annotations by image_id
     annotations_by_image = defaultdict(list)
-    for ann in coco["annotations"]:
+    for ann in annotations:
         annotations_by_image[ann["image_id"]].append(ann)
 
     # Build dataset records
