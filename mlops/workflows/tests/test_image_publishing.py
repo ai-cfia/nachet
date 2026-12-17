@@ -17,6 +17,7 @@ CALLERS = (
     "mlops-export",
     "mlops-datasets",
     "mlops-preparation",
+    "mlops-utility",
 )
 
 
@@ -59,6 +60,7 @@ class ImagePublishingTest(unittest.TestCase):
             ("mlops-export", "mlops/export", None),
             ("mlops-datasets", "mlops", "mlops/datasets/Dockerfile"),
             ("mlops-preparation", "mlops", "mlops/preparation/Dockerfile"),
+            ("mlops-utility", "mlops", "mlops/utility/Dockerfile"),
         ):
             with self.subTest(component=component):
                 call = next(
@@ -93,6 +95,15 @@ class ImagePublishingTest(unittest.TestCase):
         self.assertNotIn("matrix", datasets.get("strategy", {}))
         self.assertEqual(datasets["with"]["target"], "runtime")
         self.assertEqual(datasets["with"]["container-name"], "nachet-dataset-release")
+        utility = workflow("mlops-utility")["jobs"]["build-and-push-utility"]
+        self.assertEqual(utility["with"]["container-name"], "nachet-utility")
+
+    def test_utility_changes_also_rebuild_the_trainers(self):
+        trainer_paths = workflow("mlops-training")["on"]["push"]["paths"]
+        for path in workflow("mlops-utility")["on"]["push"]["paths"]:
+            if not path.startswith(".github/"):
+                with self.subTest(path=path):
+                    self.assertIn(path, trainer_paths)
 
     def test_preparation_keeps_prerelease_versions_for_previews(self):
         steps = workflow("mlops-preparation")["jobs"]["version"]["steps"]
