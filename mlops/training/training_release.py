@@ -19,7 +19,8 @@ if TYPE_CHECKING:
 
 
 TrainingKind = Literal["detector", "classifier"]
-TRAINING_SPLITS = ("train", "validation")
+# The trainer calls its progress dataset "validation". Released Validation stays held out.
+TRAINING_SPLITS: dict[str, Split] = {"train": "train", "validation": "test"}
 
 
 @dataclass(frozen=True)
@@ -119,10 +120,10 @@ def _split_rows(reader: ReleasedDataset, kind: TrainingKind, split: Split):
 def check_training_release(
     release: ReleaseInput, kind: TrainingKind, *, verify_media: bool
 ) -> dict[str, str]:
-    """Check train/validation availability and return the verified MLflow identity."""
+    """Check training inputs and return the verified MLflow identity."""
     reader = asyncio.run(_open_release(release, verify_media))
     try:
-        for split in TRAINING_SPLITS:
+        for split in TRAINING_SPLITS.values():
             rows = _split_rows(reader, kind, split)
             if next(rows, None) is None:
                 raise ValueError(f"Release has no {kind} samples in the {split} split")
@@ -132,7 +133,9 @@ def check_training_release(
             raise ValueError(
                 "Release has no reviewed bounding boxes in the train split"
             )
-        return reader.registration.training_reference()
+        reference = reader.registration.training_reference()
+        reference["dataset_split"] = TRAINING_SPLITS["validation"]
+        return reference
     finally:
         reader.controller.storage.close()
 
@@ -146,13 +149,21 @@ def load_training_release(
     release = ReleaseInput(**json.loads(value))
     reader = asyncio.run(_open_release(release, verify_media=False))
     dataset = DatasetDict()
-    for split in TRAINING_SPLITS:
-        rows = list(_split_rows(reader, kind, split))
-        dataset[split] = Dataset.from_list(rows)
-        if kind == "classifier":
-            dataset[split] = dataset[split].cast_column(
-                "label", ClassLabel(names=list(reader.categories.values()))
-            )
+    try:
+        for trainer_split, release_split in TRAINING_SPLITS.items():
+            rows = list(_split_rows(reader, kind, release_split))
+            if not rows:
+                raise ValueError(
+                    f"Release has no {kind} samples in the {release_split} split"
+                )
+            dataset[trainer_split] = Dataset.from_list(rows)
+            if kind == "classifier":
+                dataset[trainer_split] = dataset[trainer_split].cast_column(
+                    "label", ClassLabel(names=list(reader.categories.values()))
+                )
+    except Exception:
+        reader.controller.storage.close()
+        raise
     return dataset, reader
 
 
