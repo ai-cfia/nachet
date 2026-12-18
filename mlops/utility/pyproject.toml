@@ -6,11 +6,11 @@ build-backend = "setuptools.build_meta"
 name = "nachet-utility"
 version = "0.2.0"
 description = "Nachet MLflow run and checkpoint tools"
-requires-python = ">=3.12,<3.13"
+requires-python = ">=3.15,<3.16"
 dependencies = [
     "boto3>=1.40.55,<2",
     "filelock>=3.32.5,<4",
-    "mlflow-skinny==3.7.0",
+    "mlflow-skinny==3.18.1",
 ]
 
 [project.scripts]
