@@ -222,6 +222,14 @@ uv run --project mlops/utility nachet-checkpoints \
   stage --checkpoint checkpoint-<step> --destination /tmp/checkpoint-<step>
 ```
 
+The same commands are published as the slim `ghcr.io/ai-cfia/nachet-utility`
+image for CPU workflow steps. It is tagged with the `mlops/utility` package
+version and the commit SHA, and excludes PyTorch, Transformers, CUDA and ONNX
+Runtime. The image runs as a non-root user and needs a writable `/tmp` and
+checkpoint destination. Its build tests a local MLflow run, checkpoint
+listing, selection and staging. A change to `mlops/utility` rebuilds this image
+and both trainer images.
+
 Saving stays enabled because training needs model weights, optimizer,
 scheduler and RNG state to resume. RAM-backed storage would lose its contents
 with the pod. Leave room for another checkpoint while it is being saved and
