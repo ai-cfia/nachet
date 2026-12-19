@@ -34,6 +34,32 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                         "train",
                     ],
                 )
+                train_step, eda = steps[3]
+                self.assertEqual(train_step["template"], "train")
+                self.assertNotIn("continueOn", train_step)
+                self.assertEqual(eda["template"], "dataset-eda")
+                self.assertNotIn("when", eda)
+                self.assertEqual(eda["continueOn"], {"failed": True, "error": True})
+                template = templates["dataset-eda"]
+                self.assertEqual(template["retryStrategy"]["limit"], "1")
+                self.assertEqual(template["timeout"], "10m")
+                (run_id,) = eda["arguments"]["parameters"]
+                self.assertEqual(run_id["name"], "mlflow-run-id")
+                self.assertEqual(
+                    run_id["value"],
+                    "{{steps.initialize-run.outputs.parameters.mlflow-run-id}}",
+                )
+                report = template["container"]
+                self.assertEqual(report["command"], ["python", "-m", "dataset_eda"])
+                self.assertEqual(report["args"][:2], ["--kind", kind])
+                self.assertEqual(
+                    report["args"][2:4],
+                    ["--parent-run-id", "{{inputs.parameters.mlflow-run-id}}"],
+                )
+                self.assertNotIn("nvidia.com/gpu", str(report.get("resources", {})))
+                self.assertIn(
+                    {"secretRef": {"name": "nachet-training-s3"}}, report["envFrom"]
+                )
                 self.assertNotIn("continueOn", steps[0][0])
                 self.assertNotIn("continueOn", steps[1][0])
                 self.assertNotIn("download-base-model", templates)
@@ -159,6 +185,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 for container in (
                     release_check,
                     preflight,
+                    report,
                     train,
                     templates["evaluate-checkpoint"]["container"],
                 ):
@@ -174,7 +201,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                     self.assertEqual(
                         defaults[name], "" if name == "dataset-container" else None
                     )
-                    for container in (preflight, train):
+                    for container in (preflight, report, train):
                         args = container["args"]
                         self.assertEqual(
                             args[args.index(f"--{name}") + 1],

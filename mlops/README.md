@@ -67,6 +67,32 @@ has no samples for the selected model, the workflow stops before GPU training.
 The `validation` split stays available for checkpoint evaluation. MLflow records
 `dataset_split=test` to prevent resuming a run that used a different split.
 
+## Inspect the training dataset
+
+After dataset verification, a CPU step reads only the release metadata and
+runs alongside training, even for smoke runs and runs without checkpoint
+evaluation. The parent MLflow run stores the reports under
+`dataset/<name>/<version>/<kind>/`.
+
+If reports are missing, check `dataset-eda` in Argo. Reporting failures
+do not stop training. Checkpoint review waits for both steps to finish.
+The report has a ten-minute timeout including scheduling and one retry
+on failure.
+
+- `species_distribution.png` compares Train, Test and Validation using
+  classifier crops or detector annotations.
+- `photo_histogram.png` groups species by their total photo count across all splits.
+- `species_distribution.csv` includes every species in every split. Each
+  photograph counts once per species present, even with repeated boxes.
+- `summary.json` counts each photograph once per split, including unannotated
+  images. It also reports the minimum, maximum, mean, sample standard
+  deviation and coefficient of variation of photo counts across species
+  for each split and the full release. Missing species count as zero.
+  The combined summary lists species whose counts fall more than 1.5
+  interquartile ranges below the first quartile or above the third.
+  If crops were never generated, crop counts are blank in the CSV and
+  null in the summary.
+
 ## Evaluate candidate checkpoints
 
 Set `evaluation-sets` on the training workflow to choose the datasets for

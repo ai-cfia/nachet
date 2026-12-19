@@ -157,6 +157,15 @@ spec:
                   value: "{{workflow.parameters.gpu-node}}"
                 - name: mlflow-run-id
                   value: "{{steps.initialize-run.outputs.parameters.mlflow-run-id}}"
+          - name: dataset-eda
+            template: dataset-eda
+            continueOn:
+              failed: true
+              error: true
+            arguments:
+              parameters:
+                - name: mlflow-run-id
+                  value: "{{steps.initialize-run.outputs.parameters.mlflow-run-id}}"
         - - name: list-checkpoints
             template: list-checkpoints
             arguments:
@@ -334,6 +343,47 @@ spec:
             mountPath: /inputs
             subPath: nachet/detector-training/inputs
             readOnly: true
+
+    - name: dataset-eda
+      timeout: 10m
+      retryStrategy:
+        limit: "1"
+        retryPolicy: OnFailure
+      inputs:
+        parameters:
+          - name: mlflow-run-id
+      container:
+        image: "{{workflow.parameters.trainer-image}}"
+        imagePullPolicy: >-
+          {{=workflow.parameters['trainer-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
+        command: [python, -m, dataset_eda]
+        args:
+          - --kind
+          - detector
+          - --parent-run-id
+          - "{{inputs.parameters.mlflow-run-id}}"
+          - --dataset-name
+          - "{{workflow.parameters.dataset-name}}"
+          - --dataset-version
+          - "{{workflow.parameters.dataset-version}}"
+          - --expected-manifest-sha256
+          - "{{workflow.parameters.expected-manifest-sha256}}"
+          - --dataset-container
+          - "{{workflow.parameters.dataset-container}}"
+        envFrom:
+          - secretRef:
+              name: nachet-training-dataset-release
+          - secretRef:
+              name: nachet-training-s3
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
+          readOnlyRootFilesystem: true
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
 
     - name: train
       inputs:
