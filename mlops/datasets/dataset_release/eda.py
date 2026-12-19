@@ -3,15 +3,17 @@
 import argparse
 import csv
 import json
+import os
 import statistics
 from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import numpy as np
-from dataset_release.training import ReleaseInput, add_release_arguments, release_reader
 from matplotlib.figure import Figure
 from mlflow import MlflowClient
+
+from .training_release import ReleaseInput, add_release_arguments, release_reader
 
 SPLITS = ("train", "test", "validation")
 
@@ -158,10 +160,21 @@ def main():
         parser.error(str(error))
     if release is None:
         parser.error("A dataset release is required")
+    tracking_uri = os.environ.get("MLFLOW_TRACKING_URI", "").strip()
+    if not tracking_uri:
+        parser.error("Set MLFLOW_TRACKING_URI to log the dataset report")
+    client = MlflowClient(tracking_uri=tracking_uri)
     with TemporaryDirectory() as directory:
         with release_reader(release, verify_media=False) as reader:
             write_report(reader, args.kind, Path(directory))
-        MlflowClient().log_artifacts(
+            reference = reader.registration.training_reference()
+        # Training runs in parallel and may not have recorded a new parent's release yet.
+        params = client.get_run(args.parent_run_id).data.params
+        if params.get("dataset_input_mode", "release") != "release" or any(
+            key in params and params[key] != value for key, value in reference.items()
+        ):
+            raise ValueError("Training data release differs from the MLflow run")
+        client.log_artifacts(
             args.parent_run_id,
             directory,
             artifact_path=f"dataset/{release.name}/{release.version}/{args.kind}",

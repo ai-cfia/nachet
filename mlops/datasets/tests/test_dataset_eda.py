@@ -2,16 +2,18 @@
 
 import csv
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from dataset_eda import main, photo_outliers, write_report
-from dataset_release.reader import ReleasedDataset
 from mlflow import MlflowClient
 from PIL import Image
+
+from dataset_release.eda import main, photo_outliers, write_report
+from dataset_release.reader import ReleasedDataset
 
 
 class DatasetEDATests(unittest.TestCase):
@@ -21,11 +23,15 @@ class DatasetEDATests(unittest.TestCase):
         self.assertEqual(photo_outliers(photos, categories), {"A": 0, "G": 40})
         self.assertEqual(photo_outliers({0: 3}, {0: "A"}), {})
 
-    @patch("dataset_release.training._open_release")
+    @patch("dataset_release.training_release.open_release")
     def test_parent_artifacts(self, open_release):
         reader = open_release.return_value = Mock(spec=ReleasedDataset)
         reader.categories = {0: "Avena", 1: "Bromus"}
         reader.controller = Mock()
+        reader.registration = Mock()
+        reader.registration.training_reference.return_value = {
+            "dataset_manifest_sha256": "a" * 64
+        }
         reader.manifest = SimpleNamespace(name="seeds", version="v1", crop_recipe=None)
         labels = {"train": [[0, 0, 1]], "test": [[0], []], "validation": []}
 
@@ -36,11 +42,13 @@ class DatasetEDATests(unittest.TestCase):
         reader.detector_index.side_effect = rows_for_split
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            client = MlflowClient(tracking_uri=(root / "mlruns").as_uri())
+            tracking_uri = (root / "mlruns").as_uri()
+            client = MlflowClient(tracking_uri=tracking_uri)
             experiment = client.create_experiment(
                 "eda", artifact_location=(root / "artifacts").as_uri()
             )
             run_id = client.create_run(experiment).info.run_id
+            client.log_param(run_id, "dataset_manifest_sha256", "a" * 64)
             with self.assertRaisesRegex(ValueError, "no classifier crops"):
                 write_report(reader, "classifier", root)
 
@@ -48,8 +56,7 @@ class DatasetEDATests(unittest.TestCase):
                 crops = kind == "classifier"
                 reader.manifest.crop_recipe = {} if crops else None
                 argv = [
-                    "dataset_eda",
-                    f"--parent-run-id={run_id}",
+                    "dataset_release.eda",
                     f"--kind={kind}",
                     "--dataset-name=seeds",
                     "--dataset-version=v1",
@@ -57,8 +64,8 @@ class DatasetEDATests(unittest.TestCase):
                     "--expected-manifest-sha256=" + "a" * 64,
                 ]
                 with (
-                    patch("sys.argv", argv),
-                    patch("dataset_eda.MlflowClient", return_value=client),
+                    patch("sys.argv", [*argv, f"--parent-run-id={run_id}"]),
+                    patch.dict(os.environ, MLFLOW_TRACKING_URI=tracking_uri),
                 ):
                     main()
                 self.assertFalse(open_release.await_args.args[1])
@@ -88,4 +95,13 @@ class DatasetEDATests(unittest.TestCase):
                     with Image.open(folder / filename) as chart:
                         chart.verify()
             self.assertEqual(len(client.search_runs([experiment])), 1)
+            other = client.create_run(experiment).info.run_id
+            client.log_param(other, "dataset_manifest_sha256", "b" * 64)
+            with (
+                patch("sys.argv", [*argv, f"--parent-run-id={other}"]),
+                patch.dict(os.environ, MLFLOW_TRACKING_URI=tracking_uri),
+                self.assertRaisesRegex(ValueError, "release differs"),
+            ):
+                main()
+            self.assertEqual(client.list_artifacts(other), [])
             reader.read_media.assert_not_called()

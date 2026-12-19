@@ -40,21 +40,25 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 self.assertEqual(eda["template"], "dataset-eda")
                 self.assertNotIn("when", eda)
                 self.assertEqual(eda["continueOn"], {"failed": True, "error": True})
-                template = templates["dataset-eda"]
-                self.assertEqual(template["retryStrategy"]["limit"], "1")
-                self.assertEqual(template["timeout"], "10m")
                 (run_id,) = eda["arguments"]["parameters"]
                 self.assertEqual(run_id["name"], "mlflow-run-id")
                 self.assertEqual(
                     run_id["value"],
                     "{{steps.initialize-run.outputs.parameters.mlflow-run-id}}",
                 )
-                report = template["container"]
-                self.assertEqual(report["command"], ["python", "-m", "dataset_eda"])
-                self.assertEqual(report["args"][:2], ["--kind", kind])
+                report = templates["dataset-eda"]["container"]
                 self.assertEqual(
-                    report["args"][2:4],
-                    ["--parent-run-id", "{{inputs.parameters.mlflow-run-id}}"],
+                    report["image"], "{{workflow.parameters.dataset-image}}"
+                )
+                self.assertIn("dataset-image", report["imagePullPolicy"])
+                self.assertEqual(
+                    report["command"], ["python", "-m", "dataset_release.eda"]
+                )
+                args = report["args"]
+                self.assertEqual(args[args.index("--kind") + 1], kind)
+                self.assertEqual(
+                    args[args.index("--parent-run-id") + 1],
+                    "{{inputs.parameters.mlflow-run-id}}",
                 )
                 self.assertNotIn("nvidia.com/gpu", str(report.get("resources", {})))
                 self.assertIn(

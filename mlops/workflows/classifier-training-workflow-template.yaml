@@ -20,7 +20,7 @@ spec:
         value: ghcr.io/ai-cfia/nachet-export:main
       - name: dataset-image
         description: >-
-          Full dataset release image reference for release preflight.
+          Full dataset release image reference for release preflight and EDA.
           Use a digest to pin the build.
         value: ghcr.io/ai-cfia/nachet-dataset-release:main
       - name: utility-image
@@ -348,10 +348,10 @@ spec:
         parameters:
           - name: mlflow-run-id
       container:
-        image: "{{workflow.parameters.trainer-image}}"
+        image: "{{workflow.parameters.dataset-image}}"
         imagePullPolicy: >-
-          {{=workflow.parameters['trainer-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
-        command: [python, -m, dataset_eda]
+          {{=workflow.parameters['dataset-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
+        command: [python, -m, dataset_release.eda]
         args:
           - --kind
           - classifier
@@ -367,9 +367,12 @@ spec:
           - "{{workflow.parameters.dataset-container}}"
         envFrom:
           - secretRef:
-              name: nachet-training-dataset-release
-          - secretRef:
               name: nachet-training-s3
+          - secretRef:
+              name: nachet-training-dataset-release
+        resources:
+          requests: {cpu: 250m, memory: 512Mi}
+          limits: {cpu: "2", memory: 2Gi}
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
