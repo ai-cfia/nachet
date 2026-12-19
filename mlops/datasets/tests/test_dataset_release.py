@@ -1,6 +1,7 @@
 """Release publication, recovery, integrity and real detector-loader contracts."""
 
 import asyncio
+import csv
 import importlib.util
 import json
 import os
@@ -25,12 +26,13 @@ from blob.exceptions import BlobAlreadyExistsError, BlobNotFoundError
 from botocore.exceptions import ClientError
 from datasets import Dataset
 from datasets import Image as HFImage
+from mlflow import MlflowClient
 from PIL import Image
 from sqlalchemy import MetaData, Table, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from dataset_release import cli
+from dataset_release import cli, eda
 from dataset_release.contract import (
     DatasetDescription,
     ReleaseDefinition,
@@ -245,6 +247,88 @@ async def test_publish_retry_corrected_version_and_s3_readers(release_env):
     assert old.coco.annotations[0].bbox == [1.25, 2.5, 4.5, 3.0]
     with pytest.raises(ReleaseConflict, match="Pinned"):
         await controller.load_verified_release(spec.name, "v2", first.manifest_sha256)
+
+
+def test_combined_photo_outliers():
+    categories = dict(enumerate("ABCDEFG"))
+    photos = dict(enumerate([0, 9, 10, 11, 12, 13, 40]))
+    assert eda.photo_outliers(photos, categories) == {"A": 0, "G": 40}
+    assert eda.photo_outliers({0: 3}, {0: "A"}) == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["classifier", "detector"])
+async def test_eda_parent_artifacts(kind, release_env, tmp_path, monkeypatch):
+    controller, storage, sessions = release_env
+    crops = kind == "classifier"
+    payload = specification(storage, crops=crops).model_dump(mode="json")
+    # A mixed photo with two Avena boxes, a negative test photo and no Validation.
+    coco = payload["coco"]
+    coco["images"][1]["split"] = "test"
+    coco["categories"].append({"id": 8, "name": "Bromus"})
+    coco["annotations"][1]["image_id"] = 1
+    coco["annotations"].append(dict(coco["annotations"][0], id=14, category_id=8))
+    spec = ReleaseSpec.model_validate(payload)
+    release = await controller.publish_release(spec)
+    storage.reads.clear()
+    storage.close = Mock()
+    monkeypatch.setattr(BlobStorageAdapter, "from_environment", lambda: storage)
+    monkeypatch.setenv("DATASET_DATABASE_URL", str(sessions.kw["bind"].url))
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", (tmp_path / "mlruns").as_uri())
+    client = MlflowClient()
+    experiment = client.create_experiment("eda")
+    run_id = client.create_run(experiment).info.run_id
+    client.log_param(run_id, "dataset_manifest_sha256", release.manifest_sha256)
+    args = [
+        f"--dataset-name={spec.name}",
+        f"--dataset-version={spec.version}",
+        "--dataset-container=datasets",
+        f"--expected-manifest-sha256={release.manifest_sha256}",
+    ]
+    await asyncio.to_thread(
+        eda.main, [*args, f"--kind={kind}", f"--parent-run-id={run_id}"]
+    )
+    assert not any(key.endswith(".png") for key in storage.reads)
+    assert len(client.search_runs([experiment])) == 1
+    folder = Path(
+        client.download_artifacts(run_id, f"dataset/{spec.name}/{spec.version}/{kind}")
+    )
+    with (folder / "species_distribution.csv").open() as stream:
+        rows = list(csv.reader(stream))
+    assert len(rows) == 7
+    assert ["Avena", "train", "1", "2", "2" if crops else ""] in rows
+    assert ["Bromus", "validation", "0", "0", "0" if crops else ""] in rows
+    summary = json.loads((folder / "summary.json").read_text())
+    stats = summary["photos_per_species"]
+    assert stats["train"]["cv_percent"] == 0
+    assert stats["test"]["min"] == 0
+    assert stats["validation"]["cv_percent"] is None
+    assert stats["combined"]["mean"] == 1.5
+    assert stats["combined"]["outliers"] == {}
+    totals = summary["splits"]
+    assert totals["train"] == {
+        "photos": 1,
+        "annotations": 3,
+        "crops": 3 if crops else None,
+    }
+    assert totals["test"]["photos"] == 2
+    for filename in ("species_distribution.png", "photo_histogram.png"):
+        with Image.open(folder / filename) as chart:
+            chart.verify()
+
+    if not crops:
+        with pytest.raises(ValueError, match="no classifier crops"):
+            await asyncio.to_thread(
+                eda.main, [*args, "--kind=classifier", f"--parent-run-id={run_id}"]
+            )
+
+    other = client.create_run(experiment).info.run_id
+    client.log_param(other, "dataset_manifest_sha256", "b" * 64)
+    with pytest.raises(ValueError, match="release differs"):
+        await asyncio.to_thread(
+            eda.main, [*args, f"--kind={kind}", f"--parent-run-id={other}"]
+        )
+    assert client.list_artifacts(other) == []
 
 
 @pytest.mark.asyncio

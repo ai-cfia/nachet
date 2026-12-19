@@ -15,8 +15,6 @@ dependencies = [
     "botocore>=1.40.55,<2",
     "fiftyone==1.22.1",
     "loguru>=0.7.3,<1",
-    "matplotlib>=3.10,<4",
-    "mlflow-skinny==3.7.0",
     "nachet-blob==0.1.1",
     "numpy>=1.26,<3",
     "opencv-python-headless>=4.10,<5",
@@ -28,6 +26,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+eda = ["matplotlib>=3.10,<4", "mlflow-skinny==3.7.0"]
 training = ["datasets==4.4.1"]
 
 [project.scripts]
@@ -35,6 +34,7 @@ nachet-dataset-release = "dataset_release.cli:main"
 
 [dependency-groups]
 dev = [
+    "nachet-dataset-release[eda]",
     "datasets==4.4.1",
     "pytest>=8.4,<10",
     "pytest-asyncio>=1,<2",

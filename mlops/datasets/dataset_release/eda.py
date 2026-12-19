@@ -148,12 +148,12 @@ def plot_distribution(reader, kind, counts, path):
     figure.savefig(path, dpi=120)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     add_release_arguments(parser)
     parser.add_argument("--kind", required=True, choices=["classifier", "detector"])
     parser.add_argument("--parent-run-id", required=True)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         release = ReleaseInput.from_args(args)
     except ValueError as error:

@@ -1537,6 +1537,8 @@ requires-dist = [
     { name = "datasets", marker = "extra == 'training'", specifier = "==4.4.1" },
     { name = "fiftyone", specifier = "==1.22.1" },
     { name = "loguru", specifier = ">=0.7.3,<1" },
+    { name = "matplotlib", marker = "extra == 'eda'", specifier = ">=3.10,<4" },
+    { name = "mlflow-skinny", marker = "extra == 'eda'", specifier = "==3.7.0" },
     { name = "nachet-blob", editable = "../../blob" },
     { name = "numpy", specifier = ">=1.26,<3" },
     { name = "opencv-python-headless", specifier = ">=4.10,<5" },
@@ -1546,11 +1548,12 @@ requires-dist = [
     { name = "python-dotenv", specifier = ">=1.2.2,<2" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.43,<3" },
 ]
-provides-extras = ["training"]
+provides-extras = ["eda", "training"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "datasets", specifier = "==4.4.1" },
+    { name = "nachet-dataset-release", extras = ["eda"] },
     { name = "pytest", specifier = ">=8.4,<10" },
     { name = "pytest-asyncio", specifier = ">=1,<2" },
     { name = "pyyaml", specifier = ">=6,<7" },

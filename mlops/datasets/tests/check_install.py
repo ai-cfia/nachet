@@ -31,13 +31,12 @@ def check_install() -> None:
     assert issubclass(DatasetS3BlobStorage, S3BlobStorage)
     assert issubclass(DatasetAzureBlobStorage, AzureBlobStorage)
     assert not any(name == "app" or name.startswith("app.") for name in sys.modules)
-    for module in ("dataset_release", "dataset_release.eda"):
-        subprocess.run(
-            [sys.executable, "-I", "-m", module, "--help"],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
+    subprocess.run(
+        [sys.executable, "-I", "-m", "dataset_release", "--help"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
     print(f"nachet-blob {version('nachet-blob')}: {Path(blob.__file__).resolve()}")
     print(
         f"nachet-dataset-release {version('nachet-dataset-release')}: "
