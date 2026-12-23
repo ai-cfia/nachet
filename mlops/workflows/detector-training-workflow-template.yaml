@@ -20,7 +20,7 @@ spec:
         value: ghcr.io/ai-cfia/nachet-export:main
       - name: dataset-image
         description: >-
-          Full dataset release image reference for release preflight.
+          Full dataset release image reference for release preflight and EDA.
           Use a digest to pin the build.
         value: ghcr.io/ai-cfia/nachet-dataset-release:main
       - name: utility-image
@@ -157,6 +157,29 @@ spec:
                   value: "{{workflow.parameters.gpu-node}}"
                 - name: mlflow-run-id
                   value: "{{steps.initialize-run.outputs.parameters.mlflow-run-id}}"
+          - name: dataset-eda
+            templateRef:
+              name: nachet-dataset-utilities
+              template: dataset-eda
+            continueOn:
+              failed: true
+              error: true
+            arguments:
+              parameters:
+                - name: dataset-image
+                  value: "{{workflow.parameters.dataset-image}}"
+                - name: kind
+                  value: detector
+                - name: parent-run-id
+                  value: "{{steps.initialize-run.outputs.parameters.mlflow-run-id}}"
+                - name: dataset-name
+                  value: "{{workflow.parameters.dataset-name}}"
+                - name: dataset-version
+                  value: "{{workflow.parameters.dataset-version}}"
+                - name: expected-manifest-sha256
+                  value: "{{workflow.parameters.expected-manifest-sha256}}"
+                - name: dataset-container
+                  value: "{{workflow.parameters.dataset-container}}"
         - - name: list-checkpoints
             template: list-checkpoints
             arguments:

@@ -56,3 +56,48 @@ def test_dataset_utilities_workflow_is_ordered_and_optional():
     assert parameters["curation-image"]["value"] == (
         "ghcr.io/ai-cfia/nachet-dataset-release:main"
     )
+
+
+def test_dataset_eda_template_accepts_a_pinned_release():
+    template = yaml.safe_load(
+        (WORKFLOW_DIR / "dataset-utilities-workflow-template.yaml").read_text()
+    )
+    eda = next(
+        item for item in template["spec"]["templates"] if item["name"] == "dataset-eda"
+    )
+    inputs = {item["name"] for item in eda["inputs"]["parameters"]}
+    assert inputs == {
+        "dataset-image",
+        "kind",
+        "parent-run-id",
+        "dataset-name",
+        "dataset-version",
+        "expected-manifest-sha256",
+        "dataset-container",
+    }
+    assert eda["timeout"] == "10m"
+    assert eda["retryStrategy"] == {"limit": "1", "retryPolicy": "OnFailure"}
+
+    container = eda["container"]
+    assert container["image"] == "{{inputs.parameters.dataset-image}}"
+    assert "dataset-image" in container["imagePullPolicy"]
+    assert container["command"] == ["python", "-m", "dataset_release.eda"]
+    assert container["args"] == [
+        "--kind",
+        "{{inputs.parameters.kind}}",
+        "--parent-run-id",
+        "{{inputs.parameters.parent-run-id}}",
+        "--dataset-name",
+        "{{inputs.parameters.dataset-name}}",
+        "--dataset-version",
+        "{{inputs.parameters.dataset-version}}",
+        "--expected-manifest-sha256",
+        "{{inputs.parameters.expected-manifest-sha256}}",
+        "--dataset-container",
+        "{{inputs.parameters.dataset-container}}",
+    ]
+    assert {item["secretRef"]["name"] for item in container["envFrom"]} == {
+        "nachet-training-s3",
+        "nachet-training-dataset-release",
+    }
+    assert "nvidia.com/gpu" not in str(container.get("resources", {}))

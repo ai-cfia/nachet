@@ -231,3 +231,52 @@ spec:
         volumeMounts:
           - name: tmp
             mountPath: /tmp
+
+    - name: dataset-eda
+      timeout: 10m
+      retryStrategy:
+        limit: "1"
+        retryPolicy: OnFailure
+      inputs:
+        parameters:
+          - name: dataset-image
+          - name: kind
+          - name: parent-run-id
+          - name: dataset-name
+          - name: dataset-version
+          - name: expected-manifest-sha256
+          - name: dataset-container
+      container:
+        image: "{{inputs.parameters.dataset-image}}"
+        imagePullPolicy: >-
+          {{=inputs.parameters['dataset-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
+        command: [python, -m, dataset_release.eda]
+        args:
+          - --kind
+          - "{{inputs.parameters.kind}}"
+          - --parent-run-id
+          - "{{inputs.parameters.parent-run-id}}"
+          - --dataset-name
+          - "{{inputs.parameters.dataset-name}}"
+          - --dataset-version
+          - "{{inputs.parameters.dataset-version}}"
+          - --expected-manifest-sha256
+          - "{{inputs.parameters.expected-manifest-sha256}}"
+          - --dataset-container
+          - "{{inputs.parameters.dataset-container}}"
+        envFrom:
+          - secretRef:
+              name: nachet-training-s3
+          - secretRef:
+              name: nachet-training-dataset-release
+        resources:
+          requests: {cpu: 250m, memory: 512Mi}
+          limits: {cpu: "2", memory: 2Gi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp

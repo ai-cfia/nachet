@@ -67,6 +67,35 @@ has no samples for the selected model, the workflow stops before GPU training.
 The `validation` split stays available for checkpoint evaluation. MLflow records
 `dataset_split=test` to prevent resuming a run that used a different split.
 
+## Inspect the training dataset
+
+The shared `dataset-eda` CPU template in `nachet-dataset-utilities` uses the
+dataset release image (`dataset-image`) to read release metadata. It runs
+alongside training, even for smoke runs and runs without checkpoint evaluation.
+The parent MLflow run stores the reports under `dataset/<name>/<version>/<kind>/`.
+
+If reports are missing, check `dataset-eda` in Argo. Reporting failures
+do not stop training. Checkpoint review waits for both steps to finish.
+The report has a ten-minute timeout including scheduling and one retry
+on failure.
+
+- `species_distribution.png` compares Train, Test and Validation using
+  classifier crops or detector annotations.
+- `seed_histogram.png` groups species by their total seed count across all
+  splits. Seed counts use classifier crops or detector annotations, depending
+  on the training kind.
+- `species_distribution.csv` includes every species in every split. Each
+  photograph counts once per species present, even with repeated boxes.
+- `summary.json` reports the minimum, maximum, mean, sample standard deviation
+  and coefficient of variation of seed counts across species for each split
+  and the full release. A seed is one classifier crop or detector annotation,
+  depending on the training kind. Missing species count as zero. Source
+  photograph counts remain available in `splits` and in the CSV.
+  The combined summary lists species whose counts fall more than 1.5
+  interquartile ranges below the first quartile or above the third.
+  If crops were never generated, crop counts are blank in the CSV and
+  null in the summary.
+
 ## Evaluate candidate checkpoints
 
 Set `evaluation-sets` on the training workflow to choose the datasets for
@@ -156,13 +185,13 @@ Each workflow uses only the images its steps need:
 | Model release | `trainer-image`, `export-image`, `utility-image` | selection check, staging before evaluation and publication |
 | Model export | `export-image`, `utility-image` | staging before conversion and browser preparation |
 
-Use the detector trainer repository for detector runs. Training passes the
-trainer, export and utility references to model release, which passes the export
-and utility references to model export. For a standalone run, enter the same
-references on the release or export submission form. Model export no longer
-takes `trainer-image`. Use a trainer image that includes the `nachet_utility`
-package and supports the tracking inputs in the submitted template. With no
-override, each image parameter uses its `:main` build. Digest pins
+Use the detector trainer repository for detector runs. Dataset preflight and
+EDA use `dataset-image`. Training passes the trainer, export and utility
+references to model release, which passes the export and utility references to
+model export. For a standalone run, enter the same references on the release or
+export submission form. Model export no longer takes `trainer-image`. Use a
+trainer image that supports the tracking inputs in the submitted template.
+With no override, each image parameter uses its `:main` build. Digest pins
 use `IfNotPresent` to reuse the exact cached image when available. Tagged
 references use `Always` to check the registry at startup.
 

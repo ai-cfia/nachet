@@ -34,12 +34,13 @@ RUN --mount=type=bind,source=datasets/tests,target=/opt/mlops/datasets/tests \
 
 # Start from base so the runtime excludes the checks stage's test dependencies.
 FROM base AS runtime
-RUN uv sync --locked --no-dev --no-cache
+RUN uv sync --locked --no-dev --extra eda --no-cache
 ENV PATH="/opt/mlops/datasets/.venv/bin:$PATH"
 # The smoke workflow upgrades its temporary PostgreSQL schema at runtime.
 COPY datasets/alembic.ini ./
 COPY datasets/migrations ./migrations
-# Require successful checks while copying the runtime smoke helper.
 
 USER 10001:10001
+# The runtime omits the training dependencies installed in the test stage.
+RUN --network=none python -I -m dataset_release.eda --help
 ENTRYPOINT ["python", "-m", "dataset_release"]

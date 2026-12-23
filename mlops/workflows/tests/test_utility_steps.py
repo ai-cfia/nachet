@@ -45,6 +45,7 @@ def load_spec(name):
 
 SPECS = {
     "nachet-classifier-training": load_spec("classifier-training"),
+    "nachet-dataset-utilities": load_spec("dataset-utilities"),
     "nachet-detector-training": load_spec("detector-training"),
     "nachet-model-export": load_spec("model-export"),
     "nachet-model-release": load_spec("model-release"),
