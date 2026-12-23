@@ -8,7 +8,6 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from stage_training_model import base_model_directory, training_model_directory
-from dataset_release.training import main as verify_release
 
 
 class StageTrainingModelTests(unittest.TestCase):
@@ -119,29 +118,3 @@ class StageTrainingModelTests(unittest.TestCase):
             self.assertNotEqual(model, checkpoint)
             self.assertEqual((model / "config.json").read_bytes(), b"config")
         self.client.get_object.assert_called_once()
-
-    def test_dataset_verifier_needs_no_model(self):
-        args = [
-            "dataset_release.training",
-            "--kind",
-            "classifier",
-            "--dataset-name",
-            "example",
-            "--dataset-version",
-            "v1",
-            "--expected-manifest-sha256",
-            "a" * 64,
-            "--dataset-container",
-            "test-dataset-bucket",
-        ]
-        with (
-            patch("sys.argv", args),
-            patch("dataset_release.training.check_training_release") as check_release,
-        ):
-            verify_release()
-        release, kind = check_release.call_args.args
-        self.assertEqual(
-            (release.name, release.version, kind), ("example", "v1", "classifier")
-        )
-        self.assertEqual(check_release.call_args.kwargs, {"verify_media": True})
-        self.create_client.assert_not_called()

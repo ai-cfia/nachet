@@ -13,17 +13,26 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from .contract import ConversionRecipe, ImageMembership, ReleaseDefinition, Source
 from .errors import ConfigurationError
+from .reader import ReleasedDataset
 from .registry import registry_engine
 from .release import DatasetController, ReleaseConflict, ReleaseNotReady
 from .settings import Settings
 from .storage import BlobStorageAdapter
+from .training_release import (
+    TRAINING_KINDS,
+    default_container,
+    require_s3_storage,
+    verified_training_reference,
+)
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     """Parse release preparation, publication, and export commands for a container."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--container", required=True, help="Existing dataset bucket/container"
+        "--container",
+        default="",
+        help="Existing dataset bucket/container; defaults to DATASET_CONTAINER",
     )
     actions = parser.add_subparsers(dest="action", required=True)
     create = actions.add_parser(
@@ -86,6 +95,14 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action.add_argument("version")
         if command != "publish":
             action.add_argument("--expected-manifest-sha256")
+    verify_training = actions.add_parser(
+        "verify-training",
+        help="Verify a pinned release and its media before a training workflow",
+    )
+    verify_training.add_argument("name")
+    verify_training.add_argument("version")
+    verify_training.add_argument("--expected-manifest-sha256", required=True)
+    verify_training.add_argument("--kind", required=True, choices=TRAINING_KINDS)
     return parser.parse_args(argv)
 
 
@@ -112,17 +129,29 @@ async def run_dataset_release_command(args: argparse.Namespace) -> dict | list:
     """
     # Registry provisioning is an explicit MLOps operation, separate from the
     # backend application's database and Alembic revision history.
+    container = args.container or default_container()
+    if not container:
+        raise ConfigurationError("Set --container or DATASET_CONTAINER")
+    if args.action == "verify-training":
+        require_s3_storage()
     settings = Settings.from_environment()
     engine = registry_engine(settings.database_url, settings.registry_schema)
     storage = None
     try:
-        if args.action in ("publish", "inspect", "validate") or (
+        if args.action in ("publish", "inspect", "validate", "verify-training") or (
             args.action == "export" and args.document == "manifest"
         ):
             storage = await asyncio.to_thread(BlobStorageAdapter.from_environment)
-        controller = DatasetController(
-            storage, async_sessionmaker(engine), args.container
-        )
+        controller = DatasetController(storage, async_sessionmaker(engine), container)
+        if args.action == "verify-training":
+            reader = await ReleasedDataset.open(
+                controller,
+                args.name,
+                args.version,
+                args.expected_manifest_sha256,
+                verify_media=True,
+            )
+            return verified_training_reference(reader, args.kind)
         if args.action in ("create", "prepare"):
             metadata = ReleaseDefinition(
                 name=args.name,

@@ -43,8 +43,20 @@ them when it exits. A resume uses the checkpoint's own model files when it
 contains both the model and image processor configurations. In that case
 `model-source` can be left blank.
 
-A CPU pod verifies the ready release, manifest pin, and object checksums before
-the workflow schedules a GPU pod. RT-DETR reads the reviewed detection PNGs and
+The `verify-dataset-release` step runs `nachet-dataset-release verify-training`
+on the dataset release image, without a GPU or trainer image. It verifies the
+ready release, manifest pin, object checksums and training splits before the
+workflow initializes the MLflow run. Detector releases also need reviewed
+bounding boxes in `train`. Training rechecks the same identity without a second
+media scan. Run the check yourself with the dataset release CLI:
+
+```bash
+uv run --project mlops/datasets nachet-dataset-release \
+  verify-training <dataset-name> <dataset-version> \
+  --expected-manifest-sha256 <sha256> --kind detector
+```
+
+`--container` defaults to `DATASET_CONTAINER`. RT-DETR reads the reviewed detection PNGs and
 boxes. Swin reads the published crops and their labels. Both assign class
 indices by sorted reviewed COCO category ID. Training streams verified media by batch
 from S3 without a local image cache. The parent and child MLflow runs record
@@ -59,7 +71,8 @@ The `validation` split stays available for checkpoint evaluation. MLflow records
 
 Set `evaluation-sets` on the training workflow to choose the datasets for
 checkpoint and export evaluation. Leave it at `[]` to stop after checkpoint
-review. The CPU step checks the selected inputs before training.
+review. When sets are selected, a CPU step on the trainer image checks them
+before training.
 
 Before deploying these templates, let any runs using the old external inputs
 finish model release. A run paused at checkpoint review may otherwise resume
@@ -72,7 +85,7 @@ entry in `evaluation-sets`. The standalone trainer CLIs still accept local data.
 
 The training workflow passes the checked sets to `nachet-model-release`.
 For a standalone model release, supply the nonempty `evaluation-sets` output
-from `verify-dataset-release` as `resolved-evaluation-sets` in place of
+from `check-evaluation-sets` as `resolved-evaluation-sets` in place of
 `validation-input`.
 
 Give each set a unique name and one source. This classifier example compares
@@ -100,7 +113,7 @@ release from a saved FiftyOne view, use [the export CLI](datasets/README.md)
 with `--view`, preserve the Validation assignments and publish the release.
 Enable crop generation for classifier datasets.
 
-Preflight verifies released files against their checksums. Evaluators read the
+Release preflight verifies released files against their checksums. Evaluators read the
 images directly from the release. For external inputs, preflight checks that
 the images can be read and compares labels with the training release.
 
@@ -123,13 +136,15 @@ variant.
 
 ## Pin workflow images
 
-`trainer-image` and `export-image` take full container image references, like
-the preparation workflow's image parameters. To use the exact same build for
-every step and retry, supply a digest at submission time. For example:
+`trainer-image`, `export-image` and `dataset-image` take full container image
+references, like the preparation workflow's image parameters. To use the exact
+same build for every step and retry, supply a digest at submission time. For
+example:
 
 ```text
 trainer-image=ghcr.io/ai-cfia/nachet-classifier-trainer@sha256:<digest>
 export-image=ghcr.io/ai-cfia/nachet-export@sha256:<digest>
+dataset-image=ghcr.io/ai-cfia/nachet-dataset-release@sha256:<digest>
 ```
 
 Use the detector trainer repository for detector runs. Training passes both

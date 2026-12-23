@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from dataset_release.contract import Source
-from dataset_release.training import ReleaseInput
+from dataset_release.training_release import ReleaseInput
 from evaluation_inputs import (
     _file_keys,
     evaluation_info,
@@ -31,7 +31,7 @@ class EvaluationSetTests(unittest.TestCase):
         shared = specimen | {("file", "parent.png")}
         self.assertIn("not independent", overlap_note(shared, shared, False))
 
-    @patch("dataset_release.training._open_release")
+    @patch("dataset_release.training_release.open_release")
     def test_detector_checks_only_classes_used_in_the_selected_images(self, open_release):
         reader = open_release.return_value = Mock()
         reader.read_media = AsyncMock(return_value=b"verified bytes")
@@ -52,7 +52,7 @@ class EvaluationSetTests(unittest.TestCase):
             evaluation_info("detector", {"release": PIN}, ["Avena"], reader=reader)
         reader.controller.storage.close.assert_called_once()
 
-    @patch("dataset_release.training._open_release")
+    @patch("dataset_release.training_release.open_release")
     def test_validation_reuses_the_training_reader_even_on_failure(self, open_release):
         reader = open_release.return_value = Mock(categories={0: "Avena"})
         reader.images = {1: SimpleNamespace(file_name="parent.png", sources=[])}
@@ -67,7 +67,7 @@ class EvaluationSetTests(unittest.TestCase):
         reader.registration.training_reference.assert_not_called()
         reader.controller.storage.close.assert_called_once()
 
-    @patch("dataset_release.training._open_release")
+    @patch("dataset_release.training_release.open_release")
     def test_named_external_set_with_release_training(self, open_release):
         from PIL import Image
 

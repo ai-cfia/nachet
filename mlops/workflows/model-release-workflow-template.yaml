@@ -27,7 +27,7 @@ spec:
       - name: mlflow-run-id
         description: Parent MLflow run for checkpoint and converted-model results.
       - name: resolved-evaluation-sets
-        description: Nonempty JSON list from verify-dataset-release. A training-only run produces [] and cannot be released.
+        description: Nonempty JSON list from check-evaluation-sets. A training-only run produces [] and cannot be released.
       - name: checkpoint-results
         value: "[]"
       - name: gpu-node

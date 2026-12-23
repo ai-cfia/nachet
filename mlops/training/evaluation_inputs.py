@@ -10,14 +10,13 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Annotated, Literal
 
-from dataset_release.training import (
+from dataset_release.training import validation_data
+from dataset_release.training_release import (
     TRAINING_SPLITS,
     ReleaseInput,
     add_release_arguments,
-    check_training_splits,
     release_reader,
     split_rows,
-    validation_data,
 )
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
@@ -179,7 +178,7 @@ def evaluation_info(kind, source, labels, *, reader=None):
         )
         with context as selected:
             data, categories = validation_data(selected, kind)
-            # Training preflight already verified every file on its reader.
+            # verify-dataset-release already verified every file of the training release.
             if reader is None:
                 asyncio.run(verify_media(selected, data["image"]))
             keys, complete = release_membership(selected, data)
@@ -239,11 +238,11 @@ def preflight(args, release):
         print("No training release. Label compatibility and overlap were not checked.")
         return []
 
+    if not sources:
+        return []
     results = []
-    with release_reader(release, verify_media=True) as reader:
-        check_training_splits(reader, args.kind)
-        if not sources:
-            return []
+    # verify-dataset-release checks the training splits and media on the dataset image.
+    with release_reader(release, verify_media=False) as reader:
         labels = list(reader.categories.values())
         rows = (
             row for split in TRAINING_SPLITS.values()

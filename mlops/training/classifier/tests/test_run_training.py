@@ -1,3 +1,4 @@
+import json
 import shlex
 import subprocess
 import sys
@@ -17,13 +18,35 @@ import runpy
 import sys
 from unittest.mock import patch
 
+
+def check_training_release(release, kind, *, verify_media):
+    # Report the preflight call without opening a registry or object store.
+    print(f"preflight {kind} verify_media={verify_media}", file=sys.stderr)
+    return {"dataset_release_id": "pinned", "dataset_split": "test"}
+
+
 script, model = sys.argv[1:3]
 sys.path.insert(0, str(Path(script).resolve().parents[2]))
 sys.argv = [script, *sys.argv[3:]]
-with patch("stage_training_model.base_model_directory", return_value=nullcontext(Path(model))):
+with (
+    patch("stage_training_model.base_model_directory", return_value=nullcontext(Path(model))),
+    patch("dataset_release.training_release.check_training_release", check_training_release),
+):
     runpy.run_path(script, run_name="__main__")
 """
 MODEL_SOURCE = "s3://test-model-bucket/fixtures/checkpoint/"
+RELEASE_PIN = {
+    "name": "reviewed-seeds",
+    "version": "v1",
+    "manifest_sha256": "a" * 64,
+    "container": "datasets",
+}
+RELEASE_ARGS = (
+    "--dataset-name", RELEASE_PIN["name"],
+    "--dataset-version", RELEASE_PIN["version"],
+    "--expected-manifest-sha256", RELEASE_PIN["manifest_sha256"],
+    "--dataset-container", RELEASE_PIN["container"],
+)
 
 
 class ClassifierCommandTest(unittest.TestCase):
@@ -48,6 +71,32 @@ class ClassifierCommandTest(unittest.TestCase):
                     self.assertIn(
                         "--validation-dir must be a directory or none", result.stderr
                     )
+
+    def test_pinned_release_runs_preflight_and_local_inputs_skip_it(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name in ("Training", "model"):
+                (root / name).mkdir()
+            arguments = [
+                sys.executable, "-c", MODEL_BOOTSTRAP, str(SCRIPT), str(root / "model"),
+                "--dataset-root", str(root), "--model-source", MODEL_SOURCE,
+                "--run-profile", "smoke", "--run-id", "new", "--dry-run",
+            ]
+            local = subprocess.run(
+                [*arguments, "--train-dir", "Training"], capture_output=True, text=True
+            )
+            self.assertEqual(local.returncode, 0, local.stderr)
+            self.assertNotIn("preflight", local.stderr)
+
+            released = subprocess.run(
+                [*arguments, *RELEASE_ARGS], capture_output=True, text=True
+            )
+            self.assertEqual(released.returncode, 0, released.stderr)
+            self.assertIn("preflight classifier verify_media=True", released.stderr)
+            command = shlex.split(released.stdout)
+            release = command[command.index("--dataset_release") + 1]
+            self.assertEqual(json.loads(release), RELEASE_PIN)
+            self.assertNotIn("--train_dir", command)
 
     def test_relative_paths_remain_absolute_in_trainer_command(self):
         with tempfile.TemporaryDirectory() as temporary:
