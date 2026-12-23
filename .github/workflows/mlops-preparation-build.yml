@@ -56,7 +56,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    uses: ai-cfia/github-workflows/.github/workflows/workflow-build-push-container-github-registry-mono.yml@a76291e3ecbd89f62c558bcfef08714744abd7fc # Cosign verification retry
+    uses: ai-cfia/github-workflows/.github/workflows/workflow-build-push-container-github-registry-mono.yml@81363169ff13a948d27982b668e15a5aa8693b32 # Cosign verification retry
     with:
       working-directory: mlops/preparation
       dockerfile-folder-path: mlops
