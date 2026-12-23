@@ -36,7 +36,7 @@ jobs:
   nachet-pyproject-version-bump:
     if: ${{ github.actor != 'renovate[bot]' }}
     name: nachet-backend-pyproject-version-bump
-    uses: ai-cfia/github-workflows/.github/workflows/workflow-version-bump-python-mono.yml@875e62298ab098463bc7c6d79c27e0fff32a51a5 # main
+    uses: ai-cfia/github-workflows/.github/workflows/workflow-version-bump-python-mono.yml@f720ad1b945b40a26bd6256c397f79ebff82fdfc # main
     secrets: inherit
     with:
       pyproject-path: "pyproject.toml"
@@ -45,14 +45,14 @@ jobs:
 
   backend-lint:
     name: backend-lint-test-python
-    uses: ai-cfia/github-workflows/.github/workflows/workflow-lint-python-mono.yml@875e62298ab098463bc7c6d79c27e0fff32a51a5 # main
+    uses: ai-cfia/github-workflows/.github/workflows/workflow-lint-python-mono.yml@f720ad1b945b40a26bd6256c397f79ebff82fdfc # main
     secrets: inherit
     with:
       working-directory: backend
 
   mkd-check:
     name: workflow-markdown-check
-    uses: ai-cfia/github-workflows/.github/workflows/workflow-markdown-check-mono.yml@875e62298ab098463bc7c6d79c27e0fff32a51a5 # main
+    uses: ai-cfia/github-workflows/.github/workflows/workflow-markdown-check-mono.yml@f720ad1b945b40a26bd6256c397f79ebff82fdfc # main
     secrets: inherit
     with:
       working-directory: backend
@@ -60,7 +60,7 @@ jobs:
 
   yaml-check:
     name: workflow-yaml-check
-    uses: ai-cfia/github-workflows/.github/workflows/workflow-yaml-check-mono.yml@875e62298ab098463bc7c6d79c27e0fff32a51a5 # main
+    uses: ai-cfia/github-workflows/.github/workflows/workflow-yaml-check-mono.yml@f720ad1b945b40a26bd6256c397f79ebff82fdfc # main
     secrets: inherit
     with:
       working-directory: backend
@@ -88,7 +88,7 @@ jobs:
         working-directory: backend
 
   sbom-security-scan:
-    uses: ai-cfia/github-workflows/.github/workflows/workflow-generate-backend-sbom.yml@875e62298ab098463bc7c6d79c27e0fff32a51a5 # main
+    uses: ai-cfia/github-workflows/.github/workflows/workflow-generate-backend-sbom.yml@f720ad1b945b40a26bd6256c397f79ebff82fdfc # main
     secrets: inherit
 
   pyright-check:
