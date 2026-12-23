@@ -81,13 +81,16 @@ on failure.
 
 - `species_distribution.png` compares Train, Test and Validation using
   classifier crops or detector annotations.
-- `photo_histogram.png` groups species by their total photo count across all splits.
+- `seed_histogram.png` groups species by their total seed count across all
+  splits. Seed counts use classifier crops or detector annotations, depending
+  on the training kind.
 - `species_distribution.csv` includes every species in every split. Each
   photograph counts once per species present, even with repeated boxes.
-- `summary.json` counts each photograph once per split, including unannotated
-  images. It also reports the minimum, maximum, mean, sample standard
-  deviation and coefficient of variation of photo counts across species
-  for each split and the full release. Missing species count as zero.
+- `summary.json` reports the minimum, maximum, mean, sample standard deviation
+  and coefficient of variation of seed counts across species for each split
+  and the full release. A seed is one classifier crop or detector annotation,
+  depending on the training kind. Missing species count as zero. Source
+  photograph counts remain available in `splits` and in the CSV.
   The combined summary lists species whose counts fall more than 1.5
   interquartile ranges below the first quartile or above the third.
   If crops were never generated, crop counts are blank in the CSV and

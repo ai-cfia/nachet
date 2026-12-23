@@ -18,8 +18,8 @@ from .training_release import ReleaseInput, add_release_arguments, release_reade
 SPLITS = ("train", "test", "validation")
 
 
-def photo_stats(photos, categories):
-    values = [photos[label] for label in categories]
+def count_stats(counts, categories):
+    values = [counts[label] for label in categories]
     mean = statistics.mean(values)
     std = statistics.stdev(values) if len(values) > 1 else None
     return {
@@ -31,19 +31,19 @@ def photo_stats(photos, categories):
     }
 
 
-def photo_outliers(photos, categories):
-    q1, q3 = np.quantile([photos[k] for k in categories], [0.25, 0.75])
+def count_outliers(counts, categories):
+    q1, q3 = np.quantile([counts[k] for k in categories], [0.25, 0.75])
     margin = 1.5 * (q3 - q1)
     return {
-        name: photos[k]
+        name: counts[k]
         for k, name in categories.items()
-        if photos[k] < q1 - margin or photos[k] > q3 + margin
+        if counts[k] < q1 - margin or counts[k] > q3 + margin
     }
 
 
 def write_report(reader, kind, output):
     totals = {}
-    combined = Counter()
+    combined_seeds = Counter()
     stats = {}
     # The release validator requires one matching crop per annotation when enabled.
     has_crops = reader.manifest.crop_recipe is not None
@@ -71,8 +71,8 @@ def write_report(reader, kind, output):
                 "crops": annotations.total() if has_crops else None,
             }
             counts[split] = annotations
-            combined.update(photos)
-            stats[split] = photo_stats(photos, reader.categories)
+            combined_seeds.update(annotations)
+            stats[split] = count_stats(annotations, reader.categories)
             for label, name in reader.categories.items():
                 table.writerow(
                     [
@@ -84,14 +84,17 @@ def write_report(reader, kind, output):
                     ]
                 )
 
-    stats["combined"] = photo_stats(combined, reader.categories)
-    stats["combined"]["outliers"] = photo_outliers(combined, reader.categories)
+    stats["combined"] = count_stats(combined_seeds, reader.categories)
+    stats["combined"]["outliers"] = count_outliers(combined_seeds, reader.categories)
     summary = {
         "dataset": reader.manifest.name,
         "version": reader.manifest.version,
         "species": len(reader.categories),
         "splits": totals,
-        "photos_per_species": stats,
+        "seeds_per_species": stats,
+        "seed_count_unit": (
+            "classifier crops" if kind == "classifier" else "detector annotations"
+        ),
     }
     (output / "summary.json").write_text(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8"
@@ -100,19 +103,24 @@ def write_report(reader, kind, output):
     plot_distribution(reader, kind, counts, output / "species_distribution.png")
 
     plot_histogram(
-        [combined[k] for k in reader.categories],
+        [combined_seeds[k] for k in reader.categories],
         stats["combined"]["mean"],
-        output / "photo_histogram.png",
+        kind,
+        output / "seed_histogram.png",
     )
 
 
-def plot_histogram(values, mean, path):
+def plot_histogram(values, mean, kind, path):
     figure = Figure(figsize=(8, 4), layout="constrained")
     axis = figure.subplots()
     axis.hist(values, bins=15, color="#00866a", edgecolor="white")
     axis.set(
-        title="Photo counts across all splits",
-        xlabel="Photos per species",
+        title="Seed counts across all splits",
+        xlabel=(
+            "Classifier crops per species"
+            if kind == "classifier"
+            else "Detector annotations per species"
+        ),
         ylabel="Number of species",
     )
     axis.axvline(mean, color="#9d3616", linestyle="--", label=f"Mean {mean:.1f}")

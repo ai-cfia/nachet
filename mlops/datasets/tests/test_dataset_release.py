@@ -249,11 +249,11 @@ async def test_publish_retry_corrected_version_and_s3_readers(release_env):
         await controller.load_verified_release(spec.name, "v2", first.manifest_sha256)
 
 
-def test_combined_photo_outliers():
+def test_combined_seed_outliers():
     categories = dict(enumerate("ABCDEFG"))
-    photos = dict(enumerate([0, 9, 10, 11, 12, 13, 40]))
-    assert eda.photo_outliers(photos, categories) == {"A": 0, "G": 40}
-    assert eda.photo_outliers({0: 3}, {0: "A"}) == {}
+    seeds = dict(enumerate([0, 9, 10, 11, 12, 13, 40]))
+    assert eda.count_outliers(seeds, categories) == {"A": 0, "G": 40}
+    assert eda.count_outliers({0: 3}, {0: "A"}) == {}
 
 
 @pytest.mark.asyncio
@@ -299,11 +299,15 @@ async def test_eda_parent_artifacts(kind, release_env, tmp_path, monkeypatch):
     assert ["Avena", "train", "1", "2", "2" if crops else ""] in rows
     assert ["Bromus", "validation", "0", "0", "0" if crops else ""] in rows
     summary = json.loads((folder / "summary.json").read_text())
-    stats = summary["photos_per_species"]
-    assert stats["train"]["cv_percent"] == 0
+    assert summary["seed_count_unit"] == (
+        "classifier crops" if crops else "detector annotations"
+    )
+    stats = summary["seeds_per_species"]
+    assert stats["train"]["mean"] == 1.5
+    assert stats["train"]["cv_percent"] == 47.14
     assert stats["test"]["min"] == 0
     assert stats["validation"]["cv_percent"] is None
-    assert stats["combined"]["mean"] == 1.5
+    assert stats["combined"]["mean"] == 2
     assert stats["combined"]["outliers"] == {}
     totals = summary["splits"]
     assert totals["train"] == {
@@ -312,7 +316,7 @@ async def test_eda_parent_artifacts(kind, release_env, tmp_path, monkeypatch):
         "crops": 3 if crops else None,
     }
     assert totals["test"]["photos"] == 2
-    for filename in ("species_distribution.png", "photo_histogram.png"):
+    for filename in ("species_distribution.png", "seed_histogram.png"):
         with Image.open(folder / filename) as chart:
             chart.verify()
 
