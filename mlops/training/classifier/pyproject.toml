@@ -8,7 +8,7 @@ dependencies = [
     "boto3==1.40.55",
     "datasets==4.4.1",
     "matplotlib==3.10.7",
-    "mlflow-skinny==3.7.0",
+    "mlflow-skinny==3.18.0",
     "nachet-dataset-release[training]==0.3.1",
     "nachet-utility==0.2.0",
     "numpy==2.5.3",
@@ -17,7 +17,7 @@ dependencies = [
     "pandas==3.0.5",
     "scikit-learn==1.7.2",
     "seaborn==0.13.2",
-    "transformers==5.16.1",
+    "transformers==5.25.0",
 ]
 
 [dependency-groups]
