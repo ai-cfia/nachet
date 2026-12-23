@@ -10,8 +10,8 @@ export interface TsAppVersion {
   gitTag?: string;
 }
 export const versions: TsAppVersion = {
-  version: "0.10.27",
+  version: "0.10.28",
   name: "nachet-mini",
-  versionDate: "2026-12-23T21:10:00.000Z",
+  versionDate: "2026-12-23T21:59:41.370Z",
 };
 export default versions;
