@@ -24,7 +24,7 @@ jobs:
   nachet-pyproject-version-bump:
     if: github.event_name == 'pull_request'
     name: nachet-backend-pyproject-version-bump
-    uses: ai-cfia/github-workflows/.github/workflows/workflow-version-bump-python-mono.yml@875e62298ab098463bc7c6d79c27e0fff32a51a5 # main
+    uses: ai-cfia/github-workflows/.github/workflows/workflow-version-bump-python-mono.yml@f720ad1b945b40a26bd6256c397f79ebff82fdfc # main
     secrets: inherit
     with:
       pyproject-path: "pyproject.toml"
@@ -83,7 +83,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    uses: ai-cfia/github-workflows/.github/workflows/workflow-build-push-container-github-registry-mono.yml@1ff7d26a2dbe17675b4d6875e30663e4da4ce6e5 # Cosign verification retry
+    uses: ai-cfia/github-workflows/.github/workflows/workflow-build-push-container-github-registry-mono.yml@f720ad1b945b40a26bd6256c397f79ebff82fdfc # Cosign verification retry
     with:
       working-directory: backend
       container-name: ${{ github.event.repository.name }}-backend

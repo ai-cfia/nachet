@@ -127,12 +127,12 @@ jobs:
           uv run --no-sync ruff format --check .
 
   training-python-lint:
-    uses: ai-cfia/github-workflows/.github/workflows/workflow-lint-python-mono.yml@c504dacdff61c8a1f7c796934e9ad20749f6d136
+    uses: ai-cfia/github-workflows/.github/workflows/workflow-lint-python-mono.yml@f720ad1b945b40a26bd6256c397f79ebff82fdfc
     with:
       working-directory: mlops/training
 
   export-python-lint:
-    uses: ai-cfia/github-workflows/.github/workflows/workflow-lint-python-mono.yml@c504dacdff61c8a1f7c796934e9ad20749f6d136
+    uses: ai-cfia/github-workflows/.github/workflows/workflow-lint-python-mono.yml@f720ad1b945b40a26bd6256c397f79ebff82fdfc
     with:
       working-directory: mlops/export
 

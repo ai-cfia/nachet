@@ -10,7 +10,7 @@ from pathlib import Path
 import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[3] / ".github/workflows"
-PUBLISHER = "ai-cfia/github-workflows/.github/workflows/workflow-build-push-container-github-registry-mono.yml@1ff7d26a2dbe17675b4d6875e30663e4da4ce6e5"
+PUBLISHER = "ai-cfia/github-workflows/.github/workflows/workflow-build-push-container-github-registry-mono.yml@f720ad1b945b40a26bd6256c397f79ebff82fdfc"
 CALLERS = (
     "frontend",
     "backend",

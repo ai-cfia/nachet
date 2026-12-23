@@ -88,7 +88,7 @@ jobs:
   nachet-mini-lint-test:
     needs: [versions, check-package-lock]
     if: ${{ !cancelled() && needs.check-package-lock.result == 'success' }}
-    uses: ai-cfia/github-workflows/.github/workflows/workflow-lint-test-node-mono.yml@875e62298ab098463bc7c6d79c27e0fff32a51a5 # main
+    uses: ai-cfia/github-workflows/.github/workflows/workflow-lint-test-node-mono.yml@f720ad1b945b40a26bd6256c397f79ebff82fdfc # main
     with:
       working-directory: nachet-mini
       node-version: ${{ needs.versions.outputs.node-version }}
@@ -143,14 +143,14 @@ jobs:
 
   sbom-security-scan:
     needs: [versions]
-    uses: ai-cfia/github-workflows/.github/workflows/workflow-generate-frontend-sbom.yml@875e62298ab098463bc7c6d79c27e0fff32a51a5 # main
+    uses: ai-cfia/github-workflows/.github/workflows/workflow-generate-frontend-sbom.yml@f720ad1b945b40a26bd6256c397f79ebff82fdfc # main
     with:
       working-directory: nachet-mini
     secrets: inherit
 
   markdown-check:
     needs: [versions]
-    uses: ai-cfia/github-workflows/.github/workflows/workflow-markdown-check-mono.yml@875e62298ab098463bc7c6d79c27e0fff32a51a5 # main
+    uses: ai-cfia/github-workflows/.github/workflows/workflow-markdown-check-mono.yml@f720ad1b945b40a26bd6256c397f79ebff82fdfc # main
     with:
       working-directory: nachet-mini
       md-link-config-file-path: ".mlc_config.json"
