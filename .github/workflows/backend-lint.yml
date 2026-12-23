@@ -36,7 +36,7 @@ jobs:
   nachet-pyproject-version-bump:
     if: ${{ github.actor != 'renovate[bot]' }}
     name: nachet-backend-pyproject-version-bump
-    uses: ai-cfia/github-workflows/.github/workflows/workflow-version-bump-python-mono.yml@main
+    uses: ai-cfia/github-workflows/.github/workflows/workflow-version-bump-python-mono.yml@875e62298ab098463bc7c6d79c27e0fff32a51a5 # main
     secrets: inherit
     with:
       pyproject-path: "pyproject.toml"
@@ -45,14 +45,14 @@ jobs:
 
   backend-lint:
     name: backend-lint-test-python
-    uses: ai-cfia/github-workflows/.github/workflows/workflow-lint-python-mono.yml@main
+    uses: ai-cfia/github-workflows/.github/workflows/workflow-lint-python-mono.yml@875e62298ab098463bc7c6d79c27e0fff32a51a5 # main
     secrets: inherit
     with:
       working-directory: backend
 
   mkd-check:
     name: workflow-markdown-check
-    uses: ai-cfia/github-workflows/.github/workflows/workflow-markdown-check-mono.yml@main
+    uses: ai-cfia/github-workflows/.github/workflows/workflow-markdown-check-mono.yml@875e62298ab098463bc7c6d79c27e0fff32a51a5 # main
     secrets: inherit
     with:
       working-directory: backend
@@ -60,7 +60,7 @@ jobs:
 
   yaml-check:
     name: workflow-yaml-check
-    uses: ai-cfia/github-workflows/.github/workflows/workflow-yaml-check-mono.yml@main
+    uses: ai-cfia/github-workflows/.github/workflows/workflow-yaml-check-mono.yml@875e62298ab098463bc7c6d79c27e0fff32a51a5 # main
     secrets: inherit
     with:
       working-directory: backend
@@ -70,7 +70,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install uv
         uses: astral-sh/setup-uv@5c62c5926145985eec91f09e2e0a75f40daed929
@@ -78,7 +78,7 @@ jobs:
           version: "latest"
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.14"
 
@@ -88,7 +88,7 @@ jobs:
         working-directory: backend
 
   sbom-security-scan:
-    uses: ai-cfia/github-workflows/.github/workflows/workflow-generate-backend-sbom.yml@main
+    uses: ai-cfia/github-workflows/.github/workflows/workflow-generate-backend-sbom.yml@875e62298ab098463bc7c6d79c27e0fff32a51a5 # main
     secrets: inherit
 
   pyright-check:

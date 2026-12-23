@@ -1,6 +1,7 @@
 """Check Nachet's calls into the organization container publishing workflow."""
 
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -9,7 +10,7 @@ from pathlib import Path
 import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[3] / ".github/workflows"
-PUBLISHER = "ai-cfia/github-workflows/.github/workflows/workflow-build-push-container-github-registry-mono.yml@328f0957ac76e7063f41712b1e4623fc33e29900"
+PUBLISHER = "ai-cfia/github-workflows/.github/workflows/workflow-build-push-container-github-registry-mono.yml@1ff7d26a2dbe17675b4d6875e30663e4da4ce6e5"
 CALLERS = (
     "frontend",
     "backend",
@@ -28,6 +29,18 @@ def workflow(component):
 
 
 class ImagePublishingTest(unittest.TestCase):
+    def test_remote_actions_are_sha_pinned(self):
+        pattern = re.compile(r"uses:\s*(?:\n\s*)?([^\s#]+)")
+        for path in WORKFLOWS.glob("*.y*ml"):
+            for target in pattern.findall(path.read_text()):
+                if target.startswith((".", "docker://")):
+                    continue
+                with self.subTest(path=path.name, target=target):
+                    self.assertRegex(
+                        target.rsplit("@", 1)[-1],
+                        r"^[0-9a-f]{40}$",
+                    )
+
     def test_all_components_publish_main_pushes_through_the_shared_workflow(self):
         for component in CALLERS:
             with self.subTest(component=component):

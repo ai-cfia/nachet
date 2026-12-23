@@ -19,5 +19,5 @@ on:
 
 jobs:
   repo-standard:
-    uses: ai-cfia/github-workflows/.github/workflows/workflow-repo-standards-validation.yml@main
+    uses: ai-cfia/github-workflows/.github/workflows/workflow-repo-standards-validation.yml@86a6dd8b5eadf33ba4e335c94d7d96df4108416f # secretless branch check
     secrets: inherit

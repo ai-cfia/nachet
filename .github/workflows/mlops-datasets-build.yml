@@ -32,7 +32,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Set up uv
         uses: astral-sh/setup-uv@5c62c5926145985eec91f09e2e0a75f40daed929
@@ -55,7 +55,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    uses: ai-cfia/github-workflows/.github/workflows/workflow-build-push-container-github-registry-mono.yml@328f0957ac76e7063f41712b1e4623fc33e29900 # main
+    uses: ai-cfia/github-workflows/.github/workflows/workflow-build-push-container-github-registry-mono.yml@1ff7d26a2dbe17675b4d6875e30663e4da4ce6e5 # Cosign verification retry
     with:
       working-directory: mlops/datasets
       dockerfile-folder-path: mlops
