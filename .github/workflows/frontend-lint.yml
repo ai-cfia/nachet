@@ -136,6 +136,7 @@ jobs:
     with:
       working-directory: frontend
       md-link-config-file-path: ".mlc_config.json"
+      md-lint-config-file-path: ".markdownlint-cli2.jsonc"
     secrets: inherit
 
   trigger-release:
