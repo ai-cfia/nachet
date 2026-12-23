@@ -27,7 +27,7 @@ dependencies = [
 
 [project.optional-dependencies]
 eda = ["matplotlib>=3.10,<4", "mlflow-skinny==3.7.0"]
-training = ["datasets==4.4.1"]
+training = ["datasets==5.0.1"]
 
 [project.scripts]
 nachet-dataset-release = "dataset_release.cli:main"
@@ -35,7 +35,7 @@ nachet-dataset-release = "dataset_release.cli:main"
 [dependency-groups]
 dev = [
     "nachet-dataset-release[eda]",
-    "datasets==4.4.1",
+    "datasets==5.0.1",
     "pytest>=8.4,<10",
     "pytest-asyncio>=1,<2",
     "pyyaml>=6,<7",
