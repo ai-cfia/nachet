@@ -1509,7 +1509,7 @@ test = [{ name = "onnx", specifier = "==1.22.0" }]
 
 [[package]]
 name = "nachet-dataset-release"
-version = "0.3.0"
+version = "0.3.1"
 source = { directory = "../../datasets" }
 dependencies = [
     { name = "aiosqlite" },

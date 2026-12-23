@@ -19,6 +19,11 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
 
     def test_training_release_preflight_precedes_gpu_and_checks_the_same_input(self):
         identity = ("dataset-name", "dataset-version", "expected-manifest-sha256")
+        utilities = yaml.safe_load(
+            (WORKFLOWS / "dataset-utilities-workflow-template.yaml").read_text()
+        )["spec"]
+        utility_templates = {item["name"]: item for item in utilities["templates"]}
+        report_template = utility_templates["dataset-eda"]
         for kind in ("detector", "classifier"):
             with self.subTest(kind=kind):
                 path = WORKFLOWS / f"{kind}-training-workflow-template.yaml"
@@ -37,28 +42,41 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 train_step, eda = steps[3]
                 self.assertEqual(train_step["template"], "train")
                 self.assertNotIn("continueOn", train_step)
-                self.assertEqual(eda["template"], "dataset-eda")
+                self.assertEqual(
+                    eda["templateRef"],
+                    {
+                        "name": "nachet-dataset-utilities",
+                        "template": "dataset-eda",
+                    },
+                )
                 self.assertNotIn("when", eda)
                 self.assertEqual(eda["continueOn"], {"failed": True, "error": True})
-                (run_id,) = eda["arguments"]["parameters"]
-                self.assertEqual(run_id["name"], "mlflow-run-id")
+                eda_parameters = {
+                    item["name"]: item["value"]
+                    for item in eda["arguments"]["parameters"]
+                }
                 self.assertEqual(
-                    run_id["value"],
+                    eda_parameters["parent-run-id"],
                     "{{steps.initialize-run.outputs.parameters.mlflow-run-id}}",
                 )
-                report = templates["dataset-eda"]["container"]
+                self.assertEqual(eda_parameters["kind"], kind)
                 self.assertEqual(
-                    report["image"], "{{workflow.parameters.dataset-image}}"
+                    eda_parameters["dataset-image"],
+                    "{{workflow.parameters.dataset-image}}",
                 )
+                report = report_template["container"]
+                self.assertEqual(report["image"], "{{inputs.parameters.dataset-image}}")
                 self.assertIn("dataset-image", report["imagePullPolicy"])
                 self.assertEqual(
                     report["command"], ["python", "-m", "dataset_release.eda"]
                 )
                 args = report["args"]
-                self.assertEqual(args[args.index("--kind") + 1], kind)
+                self.assertEqual(
+                    args[args.index("--kind") + 1], "{{inputs.parameters.kind}}"
+                )
                 self.assertEqual(
                     args[args.index("--parent-run-id") + 1],
-                    "{{inputs.parameters.mlflow-run-id}}",
+                    "{{inputs.parameters.parent-run-id}}",
                 )
                 self.assertNotIn("nvidia.com/gpu", str(report.get("resources", {})))
                 self.assertIn(
@@ -189,7 +207,6 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 for container in (
                     release_check,
                     preflight,
-                    report,
                     train,
                     templates["evaluate-checkpoint"]["container"],
                 ):
@@ -205,7 +222,10 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                     self.assertEqual(
                         defaults[name], "" if name == "dataset-container" else None
                     )
-                    for container in (preflight, report, train):
+                    self.assertEqual(
+                        eda_parameters[name], "{{workflow.parameters." + name + "}}"
+                    )
+                    for container in (preflight, train):
                         args = container["args"]
                         self.assertEqual(
                             args[args.index(f"--{name}") + 1],

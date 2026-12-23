@@ -69,10 +69,10 @@ The `validation` split stays available for checkpoint evaluation. MLflow records
 
 ## Inspect the training dataset
 
-The `dataset-eda` CPU step uses the dataset release image (`dataset-image`)
-to read release metadata. It runs alongside training, even for smoke runs
-and runs without checkpoint evaluation. The parent MLflow run stores the
-reports under `dataset/<name>/<version>/<kind>/`.
+The shared `dataset-eda` CPU template in `nachet-dataset-utilities` uses the
+dataset release image (`dataset-image`) to read release metadata. It runs
+alongside training, even for smoke runs and runs without checkpoint evaluation.
+The parent MLflow run stores the reports under `dataset/<name>/<version>/<kind>/`.
 
 If reports are missing, check `dataset-eda` in Argo. Reporting failures
 do not stop training. Checkpoint review waits for both steps to finish.

@@ -153,14 +153,28 @@ spec:
                 - name: mlflow-run-id
                   value: "{{steps.initialize-run.outputs.parameters.mlflow-run-id}}"
           - name: dataset-eda
-            template: dataset-eda
+            templateRef:
+              name: nachet-dataset-utilities
+              template: dataset-eda
             continueOn:
               failed: true
               error: true
             arguments:
               parameters:
-                - name: mlflow-run-id
+                - name: dataset-image
+                  value: "{{workflow.parameters.dataset-image}}"
+                - name: kind
+                  value: classifier
+                - name: parent-run-id
                   value: "{{steps.initialize-run.outputs.parameters.mlflow-run-id}}"
+                - name: dataset-name
+                  value: "{{workflow.parameters.dataset-name}}"
+                - name: dataset-version
+                  value: "{{workflow.parameters.dataset-version}}"
+                - name: expected-manifest-sha256
+                  value: "{{workflow.parameters.expected-manifest-sha256}}"
+                - name: dataset-container
+                  value: "{{workflow.parameters.dataset-container}}"
         - - name: list-checkpoints
             template: list-checkpoints
             arguments:
@@ -338,50 +352,6 @@ spec:
             mountPath: /inputs
             subPath: nachet/classifier-training/inputs
             readOnly: true
-
-    - name: dataset-eda
-      timeout: 10m
-      retryStrategy:
-        limit: "1"
-        retryPolicy: OnFailure
-      inputs:
-        parameters:
-          - name: mlflow-run-id
-      container:
-        image: "{{workflow.parameters.dataset-image}}"
-        imagePullPolicy: >-
-          {{=workflow.parameters['dataset-image'] contains '@' ? 'IfNotPresent' : 'Always'}}
-        command: [python, -m, dataset_release.eda]
-        args:
-          - --kind
-          - classifier
-          - --parent-run-id
-          - "{{inputs.parameters.mlflow-run-id}}"
-          - --dataset-name
-          - "{{workflow.parameters.dataset-name}}"
-          - --dataset-version
-          - "{{workflow.parameters.dataset-version}}"
-          - --expected-manifest-sha256
-          - "{{workflow.parameters.expected-manifest-sha256}}"
-          - --dataset-container
-          - "{{workflow.parameters.dataset-container}}"
-        envFrom:
-          - secretRef:
-              name: nachet-training-s3
-          - secretRef:
-              name: nachet-training-dataset-release
-        resources:
-          requests: {cpu: 250m, memory: 512Mi}
-          limits: {cpu: "2", memory: 2Gi}
-        securityContext:
-          allowPrivilegeEscalation: false
-          capabilities:
-            drop:
-              - ALL
-          readOnlyRootFilesystem: true
-        volumeMounts:
-          - name: tmp
-            mountPath: /tmp
 
     - name: train
       inputs:
