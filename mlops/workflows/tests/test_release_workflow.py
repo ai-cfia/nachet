@@ -284,16 +284,16 @@ class ReleaseWorkflowTest(unittest.TestCase):
         export_env = {
             "PATH": str(export_python.parent) + os.pathsep + os.environ["PATH"]
         }
+        utility_python = Path(os.environ.get("NACHET_UTILITY_PYTHON", sys.executable))
+        utility_env = {
+            "PATH": str(utility_python.parent) + os.pathsep + os.environ["PATH"],
+            "MLFLOW_TRACKING_URI": (self.root / "mlruns").as_uri(),
+        }
         self.run_container(
-            self.templates["check-selection"],
-            parameters,
-            MLOPS / "training",
-            trainer_env,
+            self.templates["check-selection"], parameters, self.root, utility_env
         )
         stage = self.export_templates["export"]["initContainers"][0]
-        self.run_container(
-            {"container": stage}, parameters, MLOPS / "training", trainer_env
-        )
+        self.run_container({"container": stage}, parameters, self.root, utility_env)
         staged = self.root / "checkpoint/checkpoint-1/model.safetensors"
         self.assertEqual(
             staged.read_bytes(), (checkpoint / "model.safetensors").read_bytes()
