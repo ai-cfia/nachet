@@ -136,23 +136,33 @@ variant.
 
 ## Pin workflow images
 
-`trainer-image`, `export-image` and `dataset-image` take full container image
-references, like the preparation workflow's image parameters. To use the exact
-same build for every step and retry, supply a digest at submission time. For
-example:
+`trainer-image`, `export-image`, `dataset-image` and `utility-image` take full
+container image references, like the preparation workflow's image parameters. To
+use the exact same build for every step and retry, supply a digest at submission
+time. For example:
 
 ```text
 trainer-image=ghcr.io/ai-cfia/nachet-classifier-trainer@sha256:<digest>
 export-image=ghcr.io/ai-cfia/nachet-export@sha256:<digest>
 dataset-image=ghcr.io/ai-cfia/nachet-dataset-release@sha256:<digest>
+utility-image=ghcr.io/ai-cfia/nachet-utility@sha256:<digest>
 ```
 
-Use the detector trainer repository for detector runs. Training passes both
-references to model release and export when it calls those workflows. For a
-standalone run, enter the same references on the release or export submission
-form. Use a trainer image that includes the `nachet_utility` package and
-supports the tracking inputs in the submitted template. With no override, the
-workflow uses `:main` for the selected model kind and for export. Digest pins
+Each workflow uses only the images its steps need:
+
+| Workflow | Image parameters | Steps on the utility image |
+| --- | --- | --- |
+| Classifier and detector training | all four | run initialization, checkpoint listing and selection, staging before evaluation |
+| Model release | `trainer-image`, `export-image`, `utility-image` | selection check, staging before evaluation and publication |
+| Model export | `export-image`, `utility-image` | staging before conversion and browser preparation |
+
+Use the detector trainer repository for detector runs. Training passes the
+trainer, export and utility references to model release, which passes the export
+and utility references to model export. For a standalone run, enter the same
+references on the release or export submission form. Model export no longer
+takes `trainer-image`. Use a trainer image that includes the `nachet_utility`
+package and supports the tracking inputs in the submitted template. With no
+override, each image parameter uses its `:main` build. Digest pins
 use `IfNotPresent` to reuse the exact cached image when available. Tagged
 references use `Always` to check the registry at startup.
 

@@ -59,6 +59,7 @@ jobs:
       NACHET_CLASSIFIER_PYTHON: ${{ github.workspace }}/mlops/training/classifier/.venv/bin/python
       NACHET_DETECTOR_PYTHON: ${{ github.workspace }}/mlops/training/detector/.venv/bin/python
       NACHET_DATASET_PYTHON: ${{ github.workspace }}/mlops/datasets/.venv/bin/python
+      NACHET_UTILITY_PYTHON: ${{ github.workspace }}/mlops/utility/.venv/bin/python
 
     steps:
       - name: Checkout code
@@ -97,6 +98,7 @@ jobs:
         run: |
           uv sync --locked --project mlops/export --no-dev
           uv sync --locked --project mlops/datasets
+          uv sync --locked --project mlops/utility --no-dev --no-editable
           for trainer in classifier detector; do
             uv sync --locked --project "mlops/training/$trainer" --no-dev --group test
             # Trainer locks omit the PyTorch supplied by their NVIDIA image.
@@ -108,6 +110,10 @@ jobs:
       - name: Test image publishing workflows
         run: |
           "$NACHET_EXPORT_PYTHON" -m unittest mlops.workflows.tests.test_image_publishing -v
+
+      - name: Test utility image steps
+        run: |
+          "$NACHET_UTILITY_PYTHON" -m unittest mlops.workflows.tests.test_utility_steps -v
 
       - name: Test export workflow
         run: |
