@@ -248,8 +248,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                     for step in group:
                         self.assertTrue(
                             secret_parameters.isdisjoint(
-                                item["name"]
-                                for item in step["arguments"]["parameters"]
+                                item["name"] for item in step["arguments"]["parameters"]
                             )
                         )
                 if "container" in template:
