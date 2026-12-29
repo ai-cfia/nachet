@@ -275,6 +275,83 @@ def test_fiftyone_rejects_unreviewed_null_labels(fiftyone_stub):
     collection.export.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("split_field", "split"),
+    [("split", None), ("split", "val"), ("split", ["train"]), ("review_split", None)],
+)
+def test_fiftyone_rejects_selection_when_every_sample_has_invalid_split(
+    fiftyone_stub, split_field, split
+):
+    _, collection = fiftyone_stub
+    samples = list(collection.iter_samples())
+    for sample in samples:
+        get_field = sample.get_field
+        sample.get_field = lambda field, get_field=get_field, split=split: (
+            split if field == split_field else get_field(field)
+        )
+    collection.iter_samples.return_value = iter(samples)
+
+    with pytest.raises(ValueError, match=rf"valid '{split_field}'.*assign-splits"):
+        export_collection(collection, "corrected_detections", split_field=split_field)
+    collection.export.assert_not_called()
+
+
+def test_fiftyone_skips_samples_without_valid_splits(
+    fiftyone_stub, handoff, monkeypatch
+):
+    _, collection = fiftyone_stub
+    samples = list(collection.iter_samples())
+    get_field = samples[1].get_field
+    samples[1].get_field = lambda field: None if field == "split" else get_field(field)
+    valid_get_field = samples[0].get_field
+    samples[0].get_field = lambda field: (
+        "Avena fatua" if field == "source_species" else valid_get_field(field)
+    )
+    collection.iter_samples.return_value = iter(samples)
+    selected = collection.select.return_value
+    selected.export.side_effect = lambda **kwargs: Path(
+        kwargs["labels_path"]
+    ).write_text(
+        json.dumps(
+            {
+                **handoff[0],
+                "images": handoff[0]["images"][:1],
+                "annotations": handoff[0]["annotations"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    info = Mock()
+    warning = Mock()
+    monkeypatch.setattr(fiftyone_export.logger, "info", info)
+    monkeypatch.setattr(fiftyone_export.logger, "warning", warning)
+
+    reviewed, members = export_collection(collection, "corrected_detections")
+
+    collection.select.assert_called_once_with(["0"])
+    selected.export.assert_called_once()
+    collection.export.assert_not_called()
+    assert [image.file_name for image in reviewed.images] == [
+        f"png/detection/{handoff[1][0].sha256}.png"
+    ]
+    assert members == [handoff[1][0]]
+    assert info.call_args.args == (
+        "FiftyOne release selection: species_with_splits={}, split_counts={}, "
+        "releasable_samples={}, skipped_without_valid_split={}",
+        1,
+        "train:1,validation:0,test:0",
+        1,
+        1,
+    )
+    assert warning.call_args.args == (
+        "Skipped {} selected samples without a valid {} value; they cannot be "
+        "released. Run dataset-utilities assign-splits and check source_species "
+        "for excluded samples if they should be included",
+        1,
+        "split",
+    )
+
+
 def test_fiftyone_requires_saved_dimensions_without_reading_media(
     fiftyone_stub, handoff
 ):
