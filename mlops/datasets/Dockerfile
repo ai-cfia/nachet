@@ -36,7 +36,6 @@ RUN --mount=type=bind,source=datasets/tests,target=/opt/mlops/datasets/tests \
 FROM base AS runtime
 RUN uv sync --locked --no-dev --extra eda --no-cache
 ENV PATH="/opt/mlops/datasets/.venv/bin:$PATH"
-# The smoke workflow upgrades its temporary PostgreSQL schema at runtime.
 COPY datasets/alembic.ini ./
 COPY datasets/migrations ./migrations
 

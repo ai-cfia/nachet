@@ -304,6 +304,26 @@ Merging a change updates the template in Howard; it does not start a workflow
 run. Do not apply the template manually in Howard because Argo CD owns the
 deployed copy.
 
+Deleting a manifest from Kustomize stops GitOps from managing it, but Argo CD
+removes the live resource only when pruning is enabled for the application
+(`prune` during sync). If the `nachet-mlops` application has pruning enabled,
+its next sync removes deleted templates automatically. If pruning is disabled,
+the resource remains in the cluster as an orphan and an operator must remove it
+once:
+
+```bash
+kubectl config current-context
+kubectl delete workflowtemplate nachet-dataset-release-smoke \
+  --namespace argo-workflows \
+  --ignore-not-found
+kubectl get workflowtemplate nachet-dataset-release-smoke \
+  --namespace argo-workflows
+```
+
+The final command should report `NotFound`. This deletes the template only, not
+existing workflow runs created from it. Confirm the Argo CD application points
+to the desired Howard cluster before running the deletion.
+
 For local testing outside Howard, apply it with:
 
 ```bash
