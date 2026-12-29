@@ -438,7 +438,7 @@ def test_label_tag_cli_rejects_invalid_arguments(source, message, capsys):
 
 
 def test_export_cli_redacts_mongodb_uri_from_errors(monkeypatch):
-    uri = "mongodb://operator:secret@mongo.example.test/fiftyone"
+    uri = "mongodb://operator:secret@mongo.example.test/fiftyone"  # trufflehog:ignore
 
     async def fail_export(args):
         raise ValueError(f"connection failed for {uri}")
