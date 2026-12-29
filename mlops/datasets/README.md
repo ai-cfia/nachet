@@ -561,9 +561,9 @@ docker build -f mlops/datasets/Dockerfile -t nachet-dataset-release:local mlops
 The build runs the dataset tests before producing the non-root runtime.
 `.github/workflows/mlops-datasets-build.yml` builds and signs
 `ghcr.io/ai-cfia/nachet-dataset-release` using the existing PR, commit, branch and
-version tag patterns. The release workflow uses the `image`
-parameter, and dataset utilities uses `curation-image`; pass a PR tag or digest
-to test the intended code rather than the default `main` image. The shared
+version tag patterns. The release workflow requires the `image`
+parameter, and dataset utilities uses `curation-image`; pass an immutable digest
+for the intended code. Do not use the floating `main` tag. The shared
 runtime includes FiftyOne for curation but not Hugging Face Datasets or test
 dependencies.
 
@@ -583,9 +583,9 @@ After the image and template are deployed:
 ```bash
 argo submit --namespace argo-workflows \
   --from workflowtemplate/nachet-dataset-release \
+  --parameter 'image=ghcr.io/ai-cfia/nachet-dataset-release@sha256:<digest>' \
   --parameter dataset-name=reviewed-seeds \
   --parameter dataset-version=v1 \
-  --parameter container=training-datasets \
   --parameter fiftyone-dataset-name=collection-01-review \
   --parameter label-set-name=boxes_combined \
   --parameter author=reviewer \

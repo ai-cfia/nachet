@@ -304,6 +304,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
             item["name"]: item.get("value")
             for item in self.release["arguments"]["parameters"]
         }
+        self.assertIsNone(parameters["image"])
         self.assertEqual(parameters["fiftyone-dataset-name"], "")
         self.assertEqual(parameters["label-set-name"], "")
         self.assertEqual(parameters["container"], "nachet-seed-image-dataset")
@@ -325,9 +326,15 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("detector-only", generate_crops["description"])
 
         templates = {item["name"]: item for item in self.release["templates"]}
+        for template_name in ("prepare-release", "publish", "validate"):
+            self.assertEqual(
+                templates[template_name]["container"]["image"],
+                "{{inputs.parameters.image}}",
+            )
         release_parameters = {
             item["name"]: item for item in templates["release"]["inputs"]["parameters"]
         }
+        self.assertNotIn("default", release_parameters["image"])
         for name in (
             "fiftyone-dataset-name",
             "label-set-name",
