@@ -260,6 +260,57 @@ def test_fiftyone_export_only_requests_labels_with_absolute_paths(
     assert reviewed.annotations[0].bbox == handoff[0]["annotations"][0]["bbox"]
 
 
+@pytest.mark.parametrize(
+    ("bbox", "reasons"),
+    [
+        ([-0.1, 1, 2, 3], ["x=-0.1 < 0"]),
+        ([1, -0.1, 2, 3], ["y=-0.1 < 0"]),
+        ([1, 1, 0, 3], ["width=0.0 <= 0"]),
+        ([1, 1, 2, -1], ["height=-1.0 <= 0"]),
+        ([19, 1, 2, 3], ["x + width=21.0 > image.width=20"]),
+        ([1, 9, 2, 2], ["y + height=11.0 > image.height=10"]),
+        (
+            [19, 9, 1.000000000001, 2],
+            [
+                "x + width=20.000000000001002 > image.width=20",
+                "y + height=11.0 > image.height=10",
+            ],
+        ),
+    ],
+)
+def test_fiftyone_invalid_box_error_identifies_image_and_failed_checks(
+    fiftyone_stub, handoff, bbox, reasons
+):
+    _, collection = fiftyone_stub
+    coco, members = handoff
+    coco["annotations"][0]["bbox"] = bbox
+    sources = [
+        {
+            **members[0].sources[0].model_dump(mode="json"),
+            "fiftyone_sample_id": "sample-17",
+        }
+    ]
+    samples = list(collection.iter_samples())
+    get_field = samples[0].get_field
+    samples[0].get_field = lambda field: (
+        sources if field == "sources" else get_field(field)
+    )
+    collection.iter_samples.return_value = iter(samples)
+
+    with pytest.raises(ValueError) as error:
+        export_collection(collection, "corrected_detections")
+
+    message = str(error.value)
+    assert "Invalid bounding box in annotation 81" in message
+    assert "image_id=17" in message
+    assert f"file_name='png/detection/{members[0].sha256}.png'" in message
+    assert "image_size=(20, 10)" in message
+    assert f"bbox={[float(value) for value in bbox]!r}" in message
+    assert "fiftyone_sample_ids=['sample-17']" in message
+    for reason in reasons:
+        assert reason in message
+
+
 def test_fiftyone_rejects_non_detection_fields(fiftyone_stub):
     _, collection = fiftyone_stub
     collection.get_field.return_value = None

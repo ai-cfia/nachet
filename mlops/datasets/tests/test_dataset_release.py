@@ -34,7 +34,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from dataset_release import cli, eda
 from dataset_release.contract import (
+    CocoImage,
     DatasetDescription,
+    FileReference,
     ReleaseDefinition,
     ReleaseMetadata,
     ReleaseSpec,
@@ -1197,6 +1199,75 @@ def test_invalid_specs_fail_before_publication(change):
         annotation["area"] = float("inf")
     with pytest.raises(ValueError):
         ReleaseSpec.model_validate(spec)
+
+
+@pytest.mark.parametrize("kind", ["images", "categories", "annotations"])
+def test_duplicate_coco_ids_report_the_record_type_and_id(kind):
+    coco = specification(MemoryStorage()).coco.model_dump(mode="json")
+    coco[kind].append(deepcopy(coco[kind][0]))
+
+    with pytest.raises(ValueError) as error:
+        ReleaseSpec.model_validate(
+            {**specification(MemoryStorage()).model_dump(mode="json"), "coco": coco}
+        )
+    assert f"Duplicate COCO IDs in {kind}: id={coco[kind][0]['id']}" in str(error.value)
+
+
+def test_duplicate_category_name_reports_name_and_ids():
+    spec = specification(MemoryStorage()).model_dump(mode="json")
+    spec["coco"]["categories"].append({"id": 8, "name": "Avena"})
+    with pytest.raises(ValueError) as error:
+        ReleaseSpec.model_validate(spec)
+    assert "Category names must be unique" in str(error.value)
+    assert "'Avena'" in str(error.value)
+    assert "category IDs=7 and 8" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("image_id", "category_id", "missing"),
+    [
+        (400, 7, ["image_id=400"]),
+        (1, 401, ["category_id=401"]),
+        (400, 401, ["image_id=400", "category_id=401"]),
+    ],
+)
+def test_invalid_annotation_references_report_missing_ids(
+    image_id, category_id, missing
+):
+    spec = specification(MemoryStorage()).model_dump(mode="json")
+    spec["coco"]["annotations"][0].update(image_id=image_id, category_id=category_id)
+    with pytest.raises(ValueError) as error:
+        ReleaseSpec.model_validate(spec)
+    message = str(error.value)
+    assert "Invalid reference in annotation 11" in message
+    for reference in missing:
+        assert reference in message
+
+
+def test_conflicting_image_splits_report_ids_and_splits():
+    spec = specification(MemoryStorage()).model_dump(mode="json")
+    images = spec["coco"]["images"]
+    images[1]["file_name"] = images[0]["file_name"]
+    with pytest.raises(ValueError) as error:
+        ReleaseSpec.model_validate(spec)
+    message = str(error.value)
+    assert images[0]["file_name"] in message
+    assert "id=1" in message and "train" in message
+    assert "id=2" in message and "validation" in message
+
+
+def test_invalid_hash_and_object_key_errors_identify_the_values():
+    image = specification(MemoryStorage()).coco.images[0].model_dump(mode="json")
+    image["sha256"] = "f" * 64
+    with pytest.raises(ValueError) as error:
+        CocoImage.model_validate(image)
+    assert "id=1" in str(error.value)
+    assert image["file_name"] in str(error.value)
+    assert image["sha256"] in str(error.value)
+    with pytest.raises(ValueError) as error:
+        FileReference(key="incorrect/path.png", sha256="f" * 64, size=1)
+    assert "incorrect/path.png" in str(error.value)
+    assert "png/detection/" in str(error.value)
 
 
 def test_specimen_group_across_splits_warns_without_blocking_release():

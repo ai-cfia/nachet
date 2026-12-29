@@ -307,6 +307,16 @@ excluded from automatic assignment; curate their species and rerun splitting,
 or explicitly assign their reviewed split before releasing. The exporter never
 substitutes a default split.
 
+Invalid bounding boxes still block preparation; they are never clipped or dropped.
+The error reports the annotation ID, COCO image ID and blob filename, image
+dimensions, pixel-space `[x, y, width, height]` box, any FiftyOne sample IDs in
+the image provenance, and each failed bounds check. Boundary sums retain full
+floating-point precision so small overruns are visible.
+Other COCO contract errors identify duplicate IDs or category names, conflicting
+image splits, missing annotation references, and invalid image hashes or object
+keys with their relevant IDs and values. Field validation errors also include
+the field location and the rejected input.
+
 The training-time `dataset-eda` artifact reports the published release's final
 distribution. It cannot report FiftyOne samples skipped before publication;
 the preparation log provides that source-side selection summary.

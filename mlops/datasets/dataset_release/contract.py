@@ -81,7 +81,12 @@ class CocoImage(BaseModel):
                 or not re.fullmatch(r"[a-f0-9]{64}", digest)
                 or self.file_name != f"png/detection/{digest}.png"
             ):
-                raise ValueError("COCO image SHA-256 does not match its blob key")
+                raise ValueError(
+                    "COCO image SHA-256 does not match its blob key: "
+                    f"id={self.id}, sha256={digest!r}, file_name={self.file_name!r}; "
+                    "sha256 must be 64 lowercase hexadecimal characters matching "
+                    "the filename"
+                )
         return self
 
 
@@ -119,24 +124,35 @@ class ReviewedCoco(BaseModel):
         """
         for name in ("images", "categories", "annotations"):
             items = getattr(self, name)
-            if len({item.id for item in items}) != len(items):
-                raise ValueError(f"Duplicate COCO IDs in {name}")
-        category_names = [category.name for category in self.categories]
-        if len(set(category_names)) != len(category_names):
-            raise ValueError("Category names must be unique")
+            seen = set()
+            for item in items:
+                if item.id in seen:
+                    raise ValueError(f"Duplicate COCO IDs in {name}: id={item.id}")
+                seen.add(item.id)
+        category_names = {}
+        for category in self.categories:
+            if category.name in category_names:
+                raise ValueError(
+                    f"Category names must be unique: name={category.name!r}, "
+                    f"category IDs={category_names[category.name]} and {category.id}"
+                )
+            category_names[category.name] = category.id
         images = {image.id: image for image in self.images}
         categories = {category.id for category in self.categories}
-        image_splits: dict[str, str] = {}
+        image_splits: dict[str, CocoImage] = {}
         specimen_splits: dict[str, set[str]] = {}
         for image in self.images:
             if (
                 image.file_name in image_splits
-                and image_splits[image.file_name] != image.split
+                and image_splits[image.file_name].split != image.split
             ):
+                previous = image_splits[image.file_name]
                 raise ValueError(
-                    f"Image appears in different splits: {image.file_name!r}"
+                    f"Image appears in different splits: {image.file_name!r}; "
+                    f"id={previous.id} split={previous.split!r}, "
+                    f"id={image.id} split={image.split!r}"
                 )
-            image_splits[image.file_name] = image.split
+            image_splits[image.file_name] = image
             for source in image.sources:
                 if source.specimen_group:
                     specimen_splits.setdefault(source.specimen_group, set()).add(
@@ -155,7 +171,15 @@ class ReviewedCoco(BaseModel):
                 annotation.image_id not in images
                 or annotation.category_id not in categories
             ):
-                raise ValueError(f"Invalid reference in annotation {annotation.id}")
+                missing = []
+                if annotation.image_id not in images:
+                    missing.append(f"image_id={annotation.image_id}")
+                if annotation.category_id not in categories:
+                    missing.append(f"category_id={annotation.category_id}")
+                raise ValueError(
+                    f"Invalid reference in annotation {annotation.id}: "
+                    f"not found in COCO: {', '.join(missing)}"
+                )
             image = images[annotation.image_id]
             x, y, width, height = annotation.bbox
             if (
@@ -165,7 +189,45 @@ class ReviewedCoco(BaseModel):
                 or x + width > image.width
                 or y + height > image.height
             ):
-                raise ValueError(f"Invalid bounding box in annotation {annotation.id}")
+                reasons = [
+                    reason
+                    for invalid, reason in (
+                        (
+                            not all(math.isfinite(value) for value in annotation.bbox),
+                            "coordinates must be finite",
+                        ),
+                        (x < 0, f"x={x!r} < 0"),
+                        (y < 0, f"y={y!r} < 0"),
+                        (width <= 0, f"width={width!r} <= 0"),
+                        (height <= 0, f"height={height!r} <= 0"),
+                        (
+                            x + width > image.width,
+                            f"x + width={x + width!r} > image.width={image.width}",
+                        ),
+                        (
+                            y + height > image.height,
+                            f"y + height={y + height!r} > image.height={image.height}",
+                        ),
+                    )
+                    if invalid
+                ]
+                sample_ids = [
+                    sample_id
+                    for source in image.sources
+                    if (
+                        sample_id := (source.model_extra or {}).get(
+                            "fiftyone_sample_id"
+                        )
+                    )
+                    is not None
+                ]
+                raise ValueError(
+                    f"Invalid bounding box in annotation {annotation.id}: "
+                    f"image_id={image.id}, file_name={image.file_name!r}, "
+                    f"image_size=({image.width}, {image.height}), "
+                    f"bbox={annotation.bbox!r}, "
+                    f"fiftyone_sample_ids={sample_ids!r}; " + "; ".join(reasons)
+                )
         # Extra COCO metadata must also be portable, finite JSON.
         canonical_json(self.model_dump(mode="json"))
         return self
@@ -249,7 +311,11 @@ class FileReference(ContractModel):
             r"releases/[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+/coco\.json)",
             self.key,
         ):
-            raise ValueError("Invalid release object key")
+            raise ValueError(
+                f"Invalid release object key: {self.key!r}; expected "
+                "png/detection/<sha256>.png, png/classification/<sha256>.png, "
+                "or releases/<name>/<version>/coco.json"
+            )
         return self
 
 
