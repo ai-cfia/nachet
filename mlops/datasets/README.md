@@ -289,13 +289,28 @@ its verified boxes. Images with no matching boxes are excluded, and an empty
 selection fails before saving the draft.
 
 The one-step command uses `verified`, `image_sha256`, `split`, and `sources`
-as its fixed field contract. Every selected sample needs an explicit `split`
-and a `Detections` field. Optional `sources` is a list of provenance records;
-when absent, the original path and FiftyOne sample ID are recorded. Image
-dimensions must be saved in FiftyOne metadata; the exporter checks them against
-the labels-only COCO result and does not read media files. The lower-level
-`fiftyone_export` command additionally supports `--view` and custom
-`--split-field`, `--sha256-field`, and `--sources-field` inputs.
+as its fixed field contract. Every sample included in the release needs an
+explicit `split` and a `Detections` field. Optional `sources` is a list of
+provenance records; when absent, the original path and FiftyOne sample ID are
+recorded. Image dimensions must be saved in FiftyOne metadata; the exporter
+checks them against the labels-only COCO result and does not read media files.
+The lower-level `fiftyone_export` command additionally supports `--view` and
+custom `--split-field`, `--sha256-field`, and `--sources-field` inputs.
+Selected samples without a valid `split` are excluded from both the membership
+and COCO export. The first information log reports species with splits, counts
+by split, releasable samples, and skipped samples. If no selected samples have
+a valid split, preparation fails. Run the [split-only workflow](#split-only)
+against the same FiftyOne dataset and label field, then rerun the release.
+Split assignment overwrites eligible samples' existing splits, so retain the
+intended percentages and seed. Samples without a nonempty `source_species` are
+excluded from automatic assignment; curate their species and rerun splitting,
+or explicitly assign their reviewed split before releasing. The exporter never
+substitutes a default split.
+
+The training-time `dataset-eda` artifact reports the published release's final
+distribution. It cannot report FiftyOne samples skipped before publication;
+the preparation log provides that source-side selection summary.
+
 Set `--generate-crops false` only for a detector-only release. The classifier
 reader requires the generated crops and rejects a release without a crop recipe.
 

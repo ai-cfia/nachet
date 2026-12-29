@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 import fiftyone as fo
+from loguru import logger
 
 from .contract import (
     ImageMembership,
@@ -141,9 +142,17 @@ def export_collection(
             label_field, fo.ViewField("tags").contains([tag]), only_matches=True
         )
     memberships = []
+    valid_sample_ids = []
     image_dimensions = {}
     annotation_count = 0
+    skipped_without_valid_split = 0
+    species_with_splits = set()
+    split_counts = {"train": 0, "validation": 0, "test": 0}
     for sample in collection.iter_samples():
+        split = sample_field(sample, split_field)
+        if not isinstance(split, str) or split not in split_counts:
+            skipped_without_valid_split += 1
+            continue
         filepath = sample.filepath
         metadata = getattr(sample, "metadata", None)
         width = getattr(metadata, "width", None)
@@ -168,6 +177,11 @@ def export_collection(
                 "Each sample needs reviewed detections; use empty Detections "
                 "for a reviewed negative image"
             )
+        valid_sample_ids.append(sample.id)
+        split_counts[split] += 1
+        source_species = sample_field(sample, "source_species")
+        if isinstance(source_species, str) and source_species.strip():
+            species_with_splits.add(source_species.strip())
         annotation_count += len(detections.detections)
         sources = sample_field(sample, sources_field)
         if sources is None:
@@ -178,14 +192,42 @@ def export_collection(
             ImageMembership(
                 file_name=filepath,
                 sha256=image_digest(filepath, sample_field(sample, sha256_field)),
-                split=sample_field(sample, split_field),
+                split=split,
                 sources=sources,
             )
         )
-    if label_tag is not None and not annotation_count:
+    logger.info(
+        "FiftyOne release selection: species_with_splits={}, split_counts={}, "
+        "releasable_samples={}, skipped_without_valid_split={}",
+        len(species_with_splits),
+        ",".join(f"{split}:{split_counts[split]}" for split in split_counts),
+        len(valid_sample_ids),
+        skipped_without_valid_split,
+    )
+    if skipped_without_valid_split:
+        logger.warning(
+            "Skipped {} selected samples without a valid {} value; they cannot be "
+            "released. Run dataset-utilities assign-splits and check source_species "
+            "for excluded samples if they should be included",
+            skipped_without_valid_split,
+            split_field,
+        )
+    if (
+        label_tag is not None
+        and not annotation_count
+        and not skipped_without_valid_split
+    ):
         raise ValueError(
             f"No detections in {label_field!r} have the label tag {label_tag!r}"
         )
+    if not valid_sample_ids:
+        raise ValueError(
+            f"No selected samples have a valid {split_field!r}; run the "
+            "dataset-utilities assign-splits step for the selected label field "
+            "before releasing, and check source_species for excluded samples"
+        )
+    if skipped_without_valid_split:
+        collection = collection.select(valid_sample_ids)
     with TemporaryDirectory(prefix="nachet-coco-") as temporary:
         labels = Path(temporary) / "coco.json"
         collection.export(
