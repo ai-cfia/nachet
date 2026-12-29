@@ -81,7 +81,7 @@ def test_cli_keeps_unexpected_errors_redacted(monkeypatch, error):
 
 
 def test_prepare_cli_reports_actionable_fiftyone_error_without_uri(monkeypatch):
-    uri = "mongodb://operator:secret@mongo.example.test/fiftyone"
+    uri = "mongodb://operator:secret@mongo.example.test/fiftyone"  # trufflehog:ignore
     monkeypatch.setenv("FIFTYONE_DATABASE_URI", uri)
     monkeypatch.setattr("dotenv.load_dotenv", lambda *args: None)
     monkeypatch.setattr(
