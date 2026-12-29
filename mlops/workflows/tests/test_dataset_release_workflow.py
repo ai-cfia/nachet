@@ -1,4 +1,4 @@
-"""Check the release/smoke contract, pin propagation, and exit-handler wiring."""
+"""Check release credentials, manifest pin propagation, and training integration."""
 
 import unittest
 from pathlib import Path
@@ -12,9 +12,6 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
     def setUp(self):
         self.release = yaml.safe_load(
             (WORKFLOWS / "dataset-release-workflow-template.yaml").read_text(),
-        )["spec"]
-        self.smoke = yaml.safe_load(
-            (WORKFLOWS / "dataset-release-smoke-workflow-template.yaml").read_text(),
         )["spec"]
 
     def test_training_release_preflight_precedes_gpu_and_checks_the_same_input(self):
@@ -232,62 +229,45 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                             "{{workflow.parameters." + name + "}}",
                         )
 
-    def test_smoke_calls_the_normal_release_and_passes_its_manifest_pin(self):
-        templates = {item["name"]: item for item in self.smoke["templates"]}
-        steps = [group[0] for group in templates["smoke"]["steps"]]
-        self.assertEqual(
-            [step["name"] for step in steps], ["seed", "release", "verify"]
+    def test_release_uses_fixed_secrets_without_secret_name_parameters(self):
+        secret_parameters = {"credentials-secret", "fiftyone-credentials-secret"}
+        self.assertTrue(
+            secret_parameters.isdisjoint(
+                item["name"] for item in self.release["arguments"]["parameters"]
+            )
         )
-        self.assertEqual(
-            steps[1]["templateRef"],
-            {
-                "name": "nachet-dataset-release",
-                "template": "release",
-            },
-        )
-        parameters = {
-            item["name"]: item["value"] for item in steps[1]["arguments"]["parameters"]
+        templates = {item["name"]: item for item in self.release["templates"]}
+        for template in templates.values():
+            with self.subTest(template=template["name"]):
+                self.assertTrue(
+                    secret_parameters.isdisjoint(
+                        item["name"] for item in template["inputs"]["parameters"]
+                    )
+                )
+                for group in template.get("steps", []):
+                    for step in group:
+                        self.assertTrue(
+                            secret_parameters.isdisjoint(
+                                item["name"]
+                                for item in step["arguments"]["parameters"]
+                            )
+                        )
+                if "container" in template:
+                    self.assertEqual(
+                        template["container"]["envFrom"],
+                        [{"secretRef": {"name": "nachet-dataset-release"}}],
+                    )
+        exporter_env = {
+            item["name"]: item
+            for item in templates["prepare-release"]["container"]["env"]
         }
-        self.assertEqual(parameters["dataset-name"], "dataset-smoke-{{workflow.uid}}")
-        self.assertEqual(parameters["dataset-version"], "v1")
-        release = next(
-            item for item in self.release["templates"] if item["name"] == "release"
-        )
-        inputs = {item["name"]: item for item in release["inputs"]["parameters"]}
-        self.assertLessEqual(set(parameters), set(inputs))
-        for name in set(inputs) - set(parameters):
-            self.assertIn("default", inputs[name])
-        self.assertEqual(
-            parameters["container"],
-            "{{=jsonpath(steps.seed.outputs.result, '$.container')}}",
-        )
-        verify_parameters = {
-            item["name"]: item["value"] for item in steps[2]["arguments"]["parameters"]
-        }
-        self.assertEqual(verify_parameters["container"], parameters["container"])
-        self.assertEqual(
-            verify_parameters["manifest-sha256"],
-            "{{steps.release.outputs.parameters.manifest-sha256}}",
-        )
-        self.assertIn(
-            "--expected-manifest-sha256", templates["verify"]["container"]["args"]
-        )
-
-    def test_smoke_assigns_one_schema_and_object_namespace_to_all_pods(self):
-        patch = yaml.safe_load(self.smoke["podSpecPatch"])
-        (main,) = patch["containers"]
-        self.assertEqual(main["name"], "main")
-        self.assertEqual(
-            main["env"],
-            [
-                {"name": "DATASET_SMOKE_RUN_ID", "value": "{{workflow.uid}}"},
-                {
-                    "name": "DATASET_REGISTRY_SCHEMA",
-                    "value": 'nachet_smoke_{{=sprig.replace("-", "", workflow.uid)}}',
-                },
-            ],
-        )
-        self.assertNotIn("podSpecPatch", self.release)
+        for name in ("FIFTYONE_DATABASE_URI", "FIFTYONE_DATABASE_NAME"):
+            self.assertEqual(
+                exporter_env[name]["valueFrom"]["secretKeyRef"]["name"],
+                "nachet-preparation-cold-s3",
+            )
+        for stage in ("publish", "validate"):
+            self.assertNotIn("env", templates[stage]["container"])
 
     def test_normal_release_validates_the_exact_hash_returned_by_publication(self):
         templates = {item["name"]: item for item in self.release["templates"]}
@@ -327,6 +307,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
         }
         self.assertEqual(parameters["fiftyone-dataset-name"], "")
         self.assertEqual(parameters["label-set-name"], "")
+        self.assertEqual(parameters["container"], "nachet-seed-image-dataset")
         self.assertEqual(parameters["source-mode"], "fiftyone")
         source_mode = next(
             item
@@ -334,9 +315,6 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
             if item["name"] == "source-mode"
         )
         self.assertEqual(source_mode["enum"], ["fiftyone", "publish-only"])
-        self.assertEqual(
-            parameters["fiftyone-credentials-secret"], "nachet-preparation-cold-s3"
-        )
         self.assertEqual(parameters["generate-crops"], "false")
         self.assertNotIn("conversion-settings", parameters)
         generate_crops = next(
@@ -354,7 +332,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
         for name in (
             "fiftyone-dataset-name",
             "label-set-name",
-            "fiftyone-credentials-secret",
+            "container",
             "author",
             "conversion-revision",
             "generate-crops",
@@ -379,53 +357,19 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
             exporter["args"][exporter["args"].index("--generate-crops") + 1],
             "{{inputs.parameters.generate-crops}}",
         )
-        self.assertIn(
-            "{{inputs.parameters.fiftyone-credentials-secret}}",
-            str(exporter["env"]),
-        )
-        self.assertNotIn(
-            "{{inputs.parameters.fiftyone-credentials-secret}}",
-            str(templates["publish"]["container"]),
-        )
 
-    def test_cleanup_runs_on_exit_with_the_same_unique_identity_and_credentials(self):
-        self.assertEqual(self.smoke["onExit"], "cleanup")
-        templates = {item["name"]: item for item in self.smoke["templates"]}
-        self.assertNotIn(
-            "retryStrategy", templates["seed"]
-        )  # Creation is not idempotent.
-        self.assertEqual(templates["cleanup"]["retryStrategy"]["limit"], "2")
-        for stage in ("seed", "verify", "cleanup"):
-            container = templates[stage]["container"]
-            self.assertEqual(
-                container["command"],
-                ["python", "/opt/workflows/scripts/dataset_release_smoke.py"],
+    def test_release_templates_have_the_required_volumes_and_nonroot_runtime(self):
+        self.assertEqual(self.release["serviceAccountName"], "argo-workflow")
+        self.assertTrue(self.release["securityContext"]["runAsNonRoot"])
+        volumes = {item["name"] for item in self.release["volumes"]}
+        for template in self.release["templates"]:
+            if "container" not in template:
+                continue
+            container = template["container"]
+            self.assertTrue(container["securityContext"]["readOnlyRootFilesystem"])
+            self.assertLessEqual(
+                {m["name"] for m in container["volumeMounts"]}, volumes
             )
-            self.assertIn("dataset-smoke-{{workflow.uid}}", container["args"])
-            self.assertEqual(
-                container["envFrom"][0]["secretRef"]["name"],
-                "{{workflow.parameters.credentials-secret}}",
-            )
-        defaults = {
-            item["name"]: item.get("value")
-            for item in self.smoke["arguments"]["parameters"]
-        }
-        self.assertEqual(defaults["credentials-secret"], "nachet-dataset-release-smoke")
-        self.assertEqual(defaults["container"], "")
-
-    def test_referenced_templates_have_the_required_volumes_and_nonroot_runtime(self):
-        for spec in (self.release, self.smoke):
-            self.assertEqual(spec["serviceAccountName"], "argo-workflow")
-            self.assertTrue(spec["securityContext"]["runAsNonRoot"])
-            volumes = {item["name"] for item in spec["volumes"]}
-            for template in spec["templates"]:
-                if "container" not in template:
-                    continue
-                container = template["container"]
-                self.assertTrue(container["securityContext"]["readOnlyRootFilesystem"])
-                self.assertLessEqual(
-                    {m["name"] for m in container["volumeMounts"]}, volumes
-                )
 
 
 if __name__ == "__main__":

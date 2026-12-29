@@ -511,7 +511,7 @@ releases through the actual copied S3/Azure providers using fake SDK transports.
 It uses temporary SQLite databases and in-memory object stores; it does not establish production S3/Azure
 compatibility, live PostgreSQL deployment, GPU training quality or throughput.
 
-## Argo release and smoke workflows
+## Argo release workflow
 
 `../workflows/dataset-release-workflow-template.yaml` defines
 `nachet-dataset-release`. Its default `source-mode=fiftyone` runs one
@@ -523,10 +523,12 @@ detections from the named field using `image_sha256`, and records a matching SQL
 draft internally before publication. The FiftyOne dataset name is independent
 of the release `dataset-name`.
 
-The export path uses `fiftyone-credentials-secret` (default
-`nachet-preparation-cold-s3`) for `FIFTYONE_DATABASE_URI` and optional
+The export path uses the fixed `nachet-preparation-cold-s3` Secret for
+`FIFTYONE_DATABASE_URI` and optional
 `FIFTYONE_DATABASE_NAME`. Those credentials are mounted only in the
-preparation pod.
+preparation pod. Preparation, publication, and validation use the fixed
+`nachet-dataset-release` Secret for registry and storage settings. Secret names
+are deployment configuration, not workflow inputs.
 The workflow requires both FiftyOne selection parameters together and validates
 complete input before writing release state. Use `source-mode=publish-only` for
 an already-prepared release, including recovery of staging or ready releases.
@@ -535,31 +537,20 @@ create nor select it in Argo. A release that has already left draft cannot be
 re-prepared; publish-only retries verify its existing content. The template
 does not assign splits or run migrations.
 
-`nachet-dataset-release-smoke` explicitly selects publish-only mode and creates
-four tiny PNGs with separate train,
-validation and test membership, a reviewed negative image, two non-contiguous
-category IDs and three classification crops. It tests exact export-path matching,
-provenance, decimal boxes, category mapping, crop pixels, and saved splits. It
-removes one image to prove publication stays incomplete, restores it, then calls
-the **same release template** to finish publication. It checks identical retries,
-immutable inputs, duplicate image paths across splits, wrong manifest pins and
-corrupt bytes.
+The `nachet-dataset-release-smoke` WorkflowTemplate is no longer supported.
+Delete any previously deployed copy before using the updated release template:
 
-The smoke run uses `dataset-smoke-<workflow UUID>/v1` and a PostgreSQL schema
-named `nachet_smoke_<workflow UUID without dashes>`. The seed pod creates and
-migrates that schema. The `onExit` pod drops it and deletes that run's generated
-fixture keys, including after partial preparation. In the shared Ceph bucket,
-all smoke objects live under `smoke/<workflow UUID>/`. Fixture pixels and crop
-hashes differ between runs.
-The report is available in the workflow's `report` output and verify-pod logs;
-the temporary release reference stops being usable after cleanup.
+```bash
+kubectl delete workflowtemplate nachet-dataset-release-smoke \
+  -n argo-workflows --ignore-not-found
+```
 
 ### Provision the runtime
 
-Both templates use namespace `argo-workflows` and service account `argo-workflow`,
-and are included in the existing Kustomize bundle. Howard's Argo CD application
-owns deployment from Git; do not manually apply these templates there. A merge
-deploys templates but does not submit runs.
+The template uses namespace `argo-workflows` and service account `argo-workflow`,
+and is included in the existing Kustomize bundle. Howard's Argo CD application
+owns deployment from Git; do not manually apply the template there. A merge
+deploys the template but does not submit runs.
 
 The image build uses the `mlops` context so `datasets` and `blob` stay siblings:
 
@@ -567,13 +558,10 @@ The image build uses the `mlops` context so `datasets` and `blob` stay siblings:
 docker build -f mlops/datasets/Dockerfile -t nachet-dataset-release:local mlops
 ```
 
-The smoke helper lives in `../workflows/scripts/dataset_release_smoke.py`.
-The Dockerfile copies it to `/opt/workflows/scripts/dataset_release_smoke.py`;
-it is not part of the dataset release wheel. The build runs the dataset tests
-before producing the non-root runtime.
+The build runs the dataset tests before producing the non-root runtime.
 `.github/workflows/mlops-datasets-build.yml` builds and signs
 `ghcr.io/ai-cfia/nachet-dataset-release` using the existing PR, commit, branch and
-version tag patterns. The release and smoke workflows use the `image`
+version tag patterns. The release workflow uses the `image`
 parameter, and dataset utilities uses `curation-image`; pass a PR tag or digest
 to test the intended code rather than the default `main` image. The shared
 runtime includes FiftyOne for curation but not Hugging Face Datasets or test
@@ -588,20 +576,9 @@ above. Provide a Kubernetes Secret named `nachet-dataset-release` containing:
   `AWS_ENDPOINT_URL_S3`; `MLFLOW_S3_ENDPOINT_URL` is not a release setting.
 - The S3 credentials/role configuration or `AZURE_STORAGE_CONNECTION_STRING`.
 
-Create a **separate** `nachet-dataset-release-smoke` Secret with
-`DATASET_DATABASE_URL` targeting a PostgreSQL test database and storage settings
-for the shared smoke bucket. The `DATASET_SMOKE_ROOT` setting uses
-`<bucket>/smoke`. Howard syncs it from `TEST_ROOT_DIR` in the Vault smoke entry.
-The storage credentials need object read, write, overwrite, and delete
-permissions under `smoke/`. Leave `container` blank to use the configured bucket,
-or set it to `nachet-dataset-smoke` or `nachet-dataset-smoke-<suffix>` for a
-dedicated bucket. The PostgreSQL role needs permission to create schemas in the test
-database. The workflow derives its PostgreSQL schema
-from its UUID and runs migrations before seeding.
-
 ### Submit a run
 
-After the image and templates are deployed:
+After the image and template are deployed:
 
 ```bash
 argo submit --namespace argo-workflows \
@@ -614,33 +591,16 @@ argo submit --namespace argo-workflows \
   --parameter author=reviewer \
   --parameter conversion-revision="$CODE_REVISION" \
   --parameter generate-crops=true
-
-argo submit --namespace argo-workflows \
-  --from workflowtemplate/nachet-dataset-release-smoke \
-  --parameter 'image=ghcr.io/ai-cfia/nachet-dataset-release:<PR-number>'
 ```
 
-`credentials-secret` can select another provisioned Secret. Keep smoke credentials
-restricted to the test registry and the smoke storage location. Check the verify
-report and cleanup pod after publication. Stopping a run allows its exit
-handler to run; terminating it skips exit handlers. If cleanup cannot complete,
-use the **same image, Secret environment, and workflow UUID** to retry. If
-the original run used a dedicated bucket, pass the same `--container` value.
 For an existing prepared release, add `--parameter source-mode=publish-only`
 instead of the FiftyOne and creation metadata parameters.
 
-```bash
-python /opt/workflows/scripts/dataset_release_smoke.py \
-  --name dataset-smoke-<workflow-UUID> cleanup
-```
+### Offline lifecycle tests
 
-CI checks Argo syntax, Kustomize rendering, hash propagation, cleanup wiring, and
-the fixture lifecycle with SQLite and fake S3/Azure SDK transports. A successful
-submitted smoke run additionally proves connectivity and behavior against the
-selected live registry/object store. It does not test live FiftyOne export,
-trainer integration or GPU model quality.
-
-The smoke lifecycle tests live in
+The retained lifecycle test helper lives in
+`../workflows/scripts/dataset_release_smoke.py`; it is not shipped in the runtime
+image or exposed through an Argo workflow. Its offline tests live in
 `../workflows/tests/test_dataset_release_smoke.py`. They explicitly load the same
 provider fixture plugin as the dataset tests from
 `mlops.datasets.tests.dataset_blob_fixtures`, defined in
@@ -653,9 +613,10 @@ uv run --project mlops/datasets --no-sync python -I -m pytest \
   mlops/workflows/tests/test_dataset_release_smoke.py -q
 ```
 
+These tests use SQLite and fake S3/Azure SDK transports; they do not prove live
+registry/object-store connectivity, live FiftyOne export, trainer integration,
+or GPU model quality.
+
 The configuration adds the MLOps and repository roots to pytest's import path so
 the provider package and the fixture module can be imported through `blob` and
-`mlops.datasets.tests`, respectively. The image's checks stage preserves that
-module layout, mounts both test directories, and runs them together. The
-runtime image includes the smoke helper that the Argo smoke workflow runs, but
-not the repository's test files or the Argo template mounted for those tests.
+`mlops.datasets.tests`, respectively.

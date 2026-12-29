@@ -19,10 +19,8 @@ spec:
         description: Release name; separate from the FiftyOne dataset name.
       - name: dataset-version
       - name: container
+        value: nachet-seed-image-dataset
         description: Existing dataset bucket/container containing prepared PNGs.
-      - name: credentials-secret
-        value: nachet-dataset-release
-        description: Secret containing DATASET_DATABASE_URL and storage settings.
       - name: source-mode
         value: fiftyone
         enum: [fiftyone, publish-only]
@@ -33,9 +31,6 @@ spec:
       - name: label-set-name
         value: ""
         description: FiftyOne Detections field; required in fiftyone mode.
-      - name: fiftyone-credentials-secret
-        value: nachet-preparation-cold-s3
-        description: Secret containing FIFTYONE_DATABASE_URI and optional database name.
       - name: author
         value: ""
         description: Release author; required when exporting from FiftyOne.
@@ -62,15 +57,13 @@ spec:
           - name: dataset-name
           - name: dataset-version
           - name: container
-          - name: credentials-secret
+            default: nachet-seed-image-dataset
           - name: source-mode
             default: fiftyone
           - name: fiftyone-dataset-name
             default: ""
           - name: label-set-name
             default: ""
-          - name: fiftyone-credentials-secret
-            default: nachet-preparation-cold-s3
           - name: author
             default: ""
           - name: conversion-revision
@@ -89,14 +82,10 @@ spec:
                   value: "{{inputs.parameters.dataset-version}}"
                 - name: container
                   value: "{{inputs.parameters.container}}"
-                - name: credentials-secret
-                  value: "{{inputs.parameters.credentials-secret}}"
                 - name: fiftyone-dataset-name
                   value: "{{inputs.parameters.fiftyone-dataset-name}}"
                 - name: label-set-name
                   value: "{{inputs.parameters.label-set-name}}"
-                - name: fiftyone-credentials-secret
-                  value: "{{inputs.parameters.fiftyone-credentials-secret}}"
                 - name: author
                   value: "{{inputs.parameters.author}}"
                 - name: conversion-revision
@@ -115,8 +104,6 @@ spec:
                   value: "{{inputs.parameters.dataset-version}}"
                 - name: container
                   value: "{{inputs.parameters.container}}"
-                - name: credentials-secret
-                  value: "{{inputs.parameters.credentials-secret}}"
         - - name: validate
             template: validate
             arguments:
@@ -129,8 +116,6 @@ spec:
                   value: "{{inputs.parameters.dataset-version}}"
                 - name: container
                   value: "{{inputs.parameters.container}}"
-                - name: credentials-secret
-                  value: "{{inputs.parameters.credentials-secret}}"
                 - name: manifest-sha256
                   value: "{{steps.publish.outputs.parameters.manifest-sha256}}"
       outputs:
@@ -149,10 +134,8 @@ spec:
           - name: dataset-name
           - name: dataset-version
           - name: container
-          - name: credentials-secret
           - name: fiftyone-dataset-name
           - name: label-set-name
-          - name: fiftyone-credentials-secret
           - name: author
           - name: conversion-revision
           - name: generate-crops
@@ -178,17 +161,17 @@ spec:
           - "{{inputs.parameters.generate-crops}}"
         envFrom:
           - secretRef:
-              name: "{{inputs.parameters.credentials-secret}}"
+              name: nachet-dataset-release
         env:
           - name: FIFTYONE_DATABASE_URI
             valueFrom:
               secretKeyRef:
-                name: "{{inputs.parameters.fiftyone-credentials-secret}}"
+                name: nachet-preparation-cold-s3
                 key: FIFTYONE_DATABASE_URI
           - name: FIFTYONE_DATABASE_NAME
             valueFrom:
               secretKeyRef:
-                name: "{{inputs.parameters.fiftyone-credentials-secret}}"
+                name: nachet-preparation-cold-s3
                 key: FIFTYONE_DATABASE_NAME
                 optional: true
           - name: FIFTYONE_DO_NOT_TRACK
@@ -213,7 +196,6 @@ spec:
           - name: dataset-name
           - name: dataset-version
           - name: container
-          - name: credentials-secret
       retryStrategy:
         limit: "2"
         retryPolicy: OnFailure
@@ -240,7 +222,7 @@ spec:
           - "{{inputs.parameters.dataset-version}}"
         envFrom:
           - secretRef:
-              name: "{{inputs.parameters.credentials-secret}}"
+              name: nachet-dataset-release
         resources:
           requests: {cpu: 250m, memory: 512Mi}
           limits: {cpu: "2", memory: 2Gi}
@@ -261,7 +243,6 @@ spec:
           - name: dataset-name
           - name: dataset-version
           - name: container
-          - name: credentials-secret
           - name: manifest-sha256
       container:
         image: "{{inputs.parameters.image}}"
@@ -277,7 +258,7 @@ spec:
           - "{{inputs.parameters.manifest-sha256}}"
         envFrom:
           - secretRef:
-              name: "{{inputs.parameters.credentials-secret}}"
+              name: nachet-dataset-release
         resources:
           requests: {cpu: 250m, memory: 512Mi}
           limits: {cpu: "2", memory: 2Gi}
