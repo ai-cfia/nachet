@@ -95,7 +95,7 @@ spec:
                 - name: model-kind
                   value: "{{inputs.parameters.model-kind}}"
                 - name: trainer-image
-                  value: "{{=sprig.default(inputs.parameters['model-kind'] == 'classifier' ? 'ghcr.io/ai-cfia/nachet-classifier-trainer:0.3.33' : 'ghcr.io/ai-cfia/nachet-detector-trainer:0.3.32', inputs.parameters['trainer-image'])}}"
+                  value: "{{=sprig.default(inputs.parameters['model-kind'] == 'classifier' ? 'ghcr.io/ai-cfia/nachet-classifier-trainer:0.3.34' : 'ghcr.io/ai-cfia/nachet-detector-trainer:0.3.33', inputs.parameters['trainer-image'])}}"
                 - name: export-image
                   value: "{{inputs.parameters.export-image}}"
                 - name: utility-image
