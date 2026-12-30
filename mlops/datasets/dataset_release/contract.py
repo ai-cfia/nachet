@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import re
 import warnings
 from collections import Counter
@@ -20,6 +19,8 @@ from pydantic import (
     StrictInt,
     model_validator,
 )
+
+from .bounding_box import inspect_bounding_box
 
 Split = Literal["train", "validation", "test"]
 Identifier = Annotated[StrictInt, Field(ge=0)]
@@ -181,36 +182,15 @@ class ReviewedCoco(BaseModel):
                     f"not found in COCO: {', '.join(missing)}"
                 )
             image = images[annotation.image_id]
-            x, y, width, height = annotation.bbox
-            if (
-                not all(math.isfinite(value) for value in annotation.bbox)
-                or min(x, y) < 0
-                or min(width, height) <= 0
-                or x + width > image.width
-                or y + height > image.height
-            ):
-                reasons = [
-                    reason
-                    for invalid, reason in (
-                        (
-                            not all(math.isfinite(value) for value in annotation.bbox),
-                            "coordinates must be finite",
-                        ),
-                        (x < 0, f"x={x!r} < 0"),
-                        (y < 0, f"y={y!r} < 0"),
-                        (width <= 0, f"width={width!r} <= 0"),
-                        (height <= 0, f"height={height!r} <= 0"),
-                        (
-                            x + width > image.width,
-                            f"x + width={x + width!r} > image.width={image.width}",
-                        ),
-                        (
-                            y + height > image.height,
-                            f"y + height={y + height!r} > image.height={image.height}",
-                        ),
-                    )
-                    if invalid
-                ]
+            inspection = inspect_bounding_box(
+                annotation.bbox,
+                width_limit=image.width,
+                height_limit=image.height,
+            )
+            if not inspection.is_valid:
+                reasons = "; ".join(
+                    violation.message for violation in inspection.violations
+                )
                 sample_ids = [
                     sample_id
                     for source in image.sources
@@ -226,7 +206,7 @@ class ReviewedCoco(BaseModel):
                     f"image_id={image.id}, file_name={image.file_name!r}, "
                     f"image_size=({image.width}, {image.height}), "
                     f"bbox={annotation.bbox!r}, "
-                    f"fiftyone_sample_ids={sample_ids!r}; " + "; ".join(reasons)
+                    f"fiftyone_sample_ids={sample_ids!r}; {reasons}"
                 )
         # Extra COCO metadata must also be portable, finite JSON.
         canonical_json(self.model_dump(mode="json"))

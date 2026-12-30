@@ -8,6 +8,56 @@ import yaml
 
 from dataset_curation import merge_label_sets as label_merge
 from dataset_curation.merge_label_sets import main, merge_label_sets
+from dataset_curation.repair_bounding_boxes import repair_bounding_boxes
+
+
+def test_tagged_repair_preserves_untagged_detections_and_other_fields(
+    fiftyone, review_name
+):
+    fo = fiftyone
+    dataset = fo.Dataset(review_name)
+    sample_id = dataset.add_sample(
+        fo.Sample(
+            filepath="/media/tagged.png",
+            boxes_review=fo.Detections(
+                detections=[
+                    fo.Detection(
+                        label="repair",
+                        bounding_box=[0.1, -0.05, 0.2, 0.3],
+                        tags=["verified", "custom-issue"],
+                    ),
+                    fo.Detection(
+                        label="untagged",
+                        bounding_box=[2, 0.1, 0.2, 0.2],
+                        tags=["verified"],
+                    ),
+                ]
+            ),
+            boxes_other=fo.Detections(
+                detections=[
+                    fo.Detection(
+                        label="other-field",
+                        bounding_box=[2, 0.1, 0.2, 0.2],
+                        tags=["custom-issue"],
+                    )
+                ]
+            ),
+        )
+    )
+    before = dataset[sample_id].to_dict()
+
+    assert repair_bounding_boxes(
+        review_name, ["boxes_review"], issue_tag="custom-issue"
+    ) == {"repaired_boxes": 1}
+
+    dataset.reload()
+    after = dataset[sample_id].to_dict()
+    boxes = after["boxes_review"]["detections"]
+    assert len(boxes) == 2
+    assert boxes[0]["bounding_box"] == pytest.approx([0.1, 0, 0.2, 0.25])
+    assert boxes[0]["tags"] == ["verified", "bbox-repaired"]
+    assert boxes[1] == before["boxes_review"]["detections"][1]
+    assert after["boxes_other"] == before["boxes_other"]
 
 
 def test_workflow_merges_verified_boxes_in_source_order(

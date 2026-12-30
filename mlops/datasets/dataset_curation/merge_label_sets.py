@@ -16,6 +16,8 @@ from bson import ObjectId
 from fiftyone.core.odm.utils import validate_field_name
 from fiftyone.core.sample import SampleView
 
+from dataset_release.bounding_box import inspect_bounding_box
+
 PROGRESS_INTERVAL_SECONDS = 300
 
 type Box = tuple[Decimal, Decimal, Decimal, Decimal]
@@ -27,15 +29,14 @@ logger = logging.getLogger(__name__)
 
 def _box(detection: fo.Detection) -> Box:
     coordinates = detection.bounding_box
-    if coordinates is None or len(coordinates) != 4:
-        raise ValueError("Expected a bounding box with four coordinates")
+    inspection = inspect_bounding_box(coordinates)
+    if inspection.violations:
+        raise ValueError(
+            "; ".join(violation.message for violation in inspection.violations)
+        )
     # Read the stored decimal values so float roundoff cannot move an exact
     # 95% overlap above the threshold.
     x, y, width, height = (Decimal(str(value)) for value in coordinates)
-    if not all(value.is_finite() for value in (x, y, width, height)):
-        raise ValueError("Bounding box coordinates must be finite")
-    if width <= 0 or height <= 0:
-        raise ValueError("Bounding box width and height must be positive")
     return x, y, width, height
 
 
