@@ -684,6 +684,9 @@ ETA is an estimate based on completed items, not a workflow timeout.
 The CLI sends progress to stderr and keeps stdout as JSON for Argo's published
 dataset reference. The default log level is INFO; routine S3 object transfers
 are DEBUG. Set `LOGURU_LEVEL=DEBUG` when per-object transfer details are needed.
+For Argo runs, pass `--parameter log-level=DEBUG`; the workflow parameter is
+`INFO` by default and propagates `LOGURU_LEVEL` to preparation, publish, and
+validation pods.
 
 Provision the existing bucket and standalone registry using the migration runbook
 above. Provide a Kubernetes Secret named `nachet-dataset-release` containing:

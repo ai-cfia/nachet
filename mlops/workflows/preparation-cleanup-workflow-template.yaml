@@ -15,7 +15,7 @@ spec:
       - name: run-name
         description: Workflow whose checkpoints may be removed after approval.
       - name: cpu-image
-        value: ghcr.io/ai-cfia/nachet-preparation-cpu:main
+        value: ghcr.io/ai-cfia/nachet-preparation-cpu:1.2.0
       - name: workspace-pvc
         value: nachet-training-workspace-pvc
   securityContext:

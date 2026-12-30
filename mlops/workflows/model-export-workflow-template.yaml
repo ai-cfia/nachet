@@ -16,12 +16,14 @@ spec:
         description: >-
           Full utility image reference for checkpoint staging.
           Use a digest to pin the build.
-        value: ghcr.io/ai-cfia/nachet-utility:main
+        value: ghcr.io/ai-cfia/nachet-utility:0.2.0
       - name: export-image
         description: Full export image reference. Use a digest to pin the build.
-        value: ghcr.io/ai-cfia/nachet-export:main
+        value: ghcr.io/ai-cfia/nachet-export:0.2.3
       - name: model-kind
-        enum: [classifier, detector]
+        enum:
+          - classifier
+          - detector
         description: Model type for the selected checkpoint.
       - name: mlflow-run-id
         description: MLflow run containing the selected checkpoint archive.
@@ -32,16 +34,18 @@ spec:
       - name: quantize
         description: Also create the AVX512 INT8 model.
         value: "false"
-        enum: ["false", "true"]
+        enum:
+          - "false"
+          - "true"
   templates:
     - name: export-model
       inputs:
         parameters:
           - name: model-kind
           - name: utility-image
-            default: ghcr.io/ai-cfia/nachet-utility:main
+            default: ghcr.io/ai-cfia/nachet-utility:0.2.0
           - name: export-image
-            default: ghcr.io/ai-cfia/nachet-export:main
+            default: ghcr.io/ai-cfia/nachet-export:0.2.3
           - name: mlflow-run-id
           - name: training-run
           - name: checkpoint

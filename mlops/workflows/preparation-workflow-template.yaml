@@ -13,14 +13,14 @@ spec:
   arguments:
     parameters:
       - name: cpu-image
-        description: CPU preparation image. Defaults to the main build; use a digest to pin it.
-        value: ghcr.io/ai-cfia/nachet-preparation-cpu:main
+        description: CPU preparation image. Defaults to the package version; use a digest to pin it.
+        value: ghcr.io/ai-cfia/nachet-preparation-cpu:1.2.0
       - name: sam3-image
-        description: SAM3 image. Defaults to the main build; use a digest to pin it.
-        value: ghcr.io/ai-cfia/nachet-preparation-sam3:main
+        description: SAM3 image. Defaults to the package version; use a digest to pin it.
+        value: ghcr.io/ai-cfia/nachet-preparation-sam3:1.2.0
       - name: registration-image
-        description: FiftyOne registration image. Defaults to the main build; use a digest to pin it.
-        value: ghcr.io/ai-cfia/nachet-preparation-registration:main
+        description: FiftyOne registration image. Defaults to the package version; use a digest to pin it.
+        value: ghcr.io/ai-cfia/nachet-preparation-registration:1.2.0
       - name: code-revision
         description: Source revision label for these images. Required; not verified automatically.
       - name: dataset-name
@@ -30,11 +30,15 @@ spec:
       - name: duplicate-conflicts
         description: Temporary warn mode retains conflicting sources and the first species/split; error stays strict.
         value: error
-        enum: [error, warn]
+        enum:
+          - error
+          - warn
       - name: invalid-images
         description: Skip mode logs and records undecodable images; storage failures remain fatal.
         value: error
-        enum: [error, skip]
+        enum:
+          - error
+          - skip
       - name: resume-run-id
         description: >-
           Argo workflow name of the previous attempt that owns the checkpoints.
@@ -52,7 +56,10 @@ spec:
       - name: gpu-node
         description: GPU node for SAM3. Defaults to ai-lab-1.
         value: ai-lab-1
-        enum: [ai-lab-1, ai-lab-2, ai-lab-3]
+        enum:
+          - ai-lab-1
+          - ai-lab-2
+          - ai-lab-3
       - name: workspace-pvc
         description: RWX workspace for COCO files and checkpoints. Defaults to nachet-training-workspace-pvc.
         value: nachet-training-workspace-pvc
