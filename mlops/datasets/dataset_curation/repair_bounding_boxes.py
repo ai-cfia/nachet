@@ -1,4 +1,4 @@
-"""Repair normalized FiftyOne boxes after an explicit dataset audit."""
+"""Repair only FiftyOne detections carrying the configured audit issue tag."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ from dataset_release.bounding_box import inspect_bounding_box
 
 from .audit_dataset import (
     DEFAULT_ISSUE_TAG,
-    audit_dataset,
     parse_label_fields,
     resolve_label_fields,
 )
@@ -29,71 +28,73 @@ def repair_bounding_boxes(
     *,
     issue_tag: str = DEFAULT_ISSUE_TAG,
 ) -> dict[str, int]:
-    """Clip repairable normalized boxes, refusing all writes if one is unsafe."""
-    before = audit_dataset(
-        dataset_name,
-        label_fields,
-        tag_issues=True,
-        issue_tag=issue_tag,
-    )
-    if before["unrepairable_boxes"]:
-        raise ValueError(
-            "Bounding-box repair refused: "
-            f"{before['unrepairable_boxes']} unrepairable boxes require manual "
-            "review; no boxes were corrected"
+    """Preflight tagged boxes once, then clip them without re-auditing the dataset."""
+    if not dataset_name.strip():
+        raise ValueError("Dataset name must not be empty")
+    if not issue_tag.strip() or "." in issue_tag or "\x00" in issue_tag:
+        raise ValueError("Issue tag must be a nonempty FiftyOne label tag")
+    dataset = fo.load_dataset(dataset_name)
+    if dataset.media_type == "group":
+        raise ValueError("Bounding-box repair requires a dataset without group slices")
+    fields = resolve_label_fields(dataset, label_fields)
+    # Match samples, not filtered label lists, so writes retain untagged detections.
+    view = dataset.match_labels(tags=[issue_tag], fields=fields).select_fields(fields)
+    updates: dict[str, dict[Any, Any]] = {}
+    corrections: list[tuple[Any, list[float] | None]] = []
+    for sample in view.iter_samples():
+        for field in fields:
+            labels = sample.get_field(field)
+            if labels is None:
+                continue
+            for detection in labels.detections:
+                if issue_tag not in (detection.tags or ()):
+                    continue
+                inspection = inspect_bounding_box(
+                    getattr(detection, "bounding_box", None),
+                    width_limit=1,
+                    height_limit=1,
+                )
+                if not inspection.is_valid and inspection.clipped_bbox is None:
+                    reasons = "; ".join(
+                        violation.message for violation in inspection.violations
+                    )
+                    raise ValueError(
+                        "Bounding-box repair refused: unrepairable tagged box in "
+                        f"sample {sample.id}, field {field!r}, "
+                        f"detection {detection.id}; bbox={inspection.raw_bbox!r}; "
+                        f"{reasons}; no boxes were corrected"
+                    )
+                clipped = (
+                    [float(value) for value in inspection.clipped_bbox]
+                    if inspection.clipped_bbox is not None
+                    else None
+                )
+                corrections.append((detection, clipped))
+                updates.setdefault(field, {})[sample.id] = labels
+
+    if not corrections:
+        logger.info(
+            "No detections tagged %r found on dataset %r in fields %s",
+            issue_tag,
+            dataset_name,
+            fields,
         )
-    if not before["repairable_boxes"]:
-        logger.info("No repairable bounding boxes found on dataset %r", dataset_name)
         return {"repaired_boxes": 0}
 
-    dataset = fo.load_dataset(dataset_name)
-    fields = resolve_label_fields(dataset, label_fields)
-    view = dataset.select_fields(fields)
     repaired = 0
-    for samples in batched(view.iter_samples(), 256):
-        updates: dict[str, dict[Any, Any]] = {}
-        for sample in samples:
-            for field in fields:
-                labels = sample.get_field(field)
-                if labels is None:
-                    continue
-                changed = False
-                for detection in labels.detections:
-                    inspection = inspect_bounding_box(
-                        getattr(detection, "bounding_box", None),
-                        width_limit=1,
-                        height_limit=1,
-                    )
-                    if inspection.is_valid:
-                        continue
-                    if inspection.clipped_bbox is None:
-                        raise ValueError(
-                            "Bounding box changed after the repair preflight for "
-                            f"sample {sample.id}, field {field!r}; no partial repair "
-                            "can be completed"
-                        )
-                    detection.bounding_box = [
-                        float(value) for value in inspection.clipped_bbox
-                    ]
-                    if issue_tag in (detection.tags or ()):
-                        detection.tags = [
-                            tag for tag in detection.tags if tag != issue_tag
-                        ]
-                    repaired += 1
-                    changed = True
-                if changed:
-                    updates.setdefault(field, {})[sample.id] = labels
-        for field, values in updates.items():
-            dataset.set_values(field, values, key_field="id")
-
-    after = audit_dataset(dataset_name, fields)
-    if after["invalid_boxes"]:
-        raise RuntimeError(
-            f"Bounding-box repair left {after['invalid_boxes']} invalid boxes"
-        )
+    for detection, clipped in corrections:
+        if clipped is not None:
+            detection.bounding_box = clipped
+            repaired += 1
+        detection.tags = [tag for tag in detection.tags if tag != issue_tag]
+    for field, values in updates.items():
+        for batch in batched(values.items(), 256):
+            dataset.set_values(field, dict(batch), key_field="id")
     logger.info(
-        "Repaired %d bounding boxes on dataset %r in fields %s",
+        "Repaired %d tagged bounding boxes and cleared %d already-valid issue tags "
+        "on dataset %r in fields %s",
         repaired,
+        len(corrections) - repaired,
         dataset_name,
         fields,
     )
@@ -106,7 +107,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--label-fields",
         default="[]",
-        help="JSON array of Detections fields; [] repairs every Detections field",
+        help="JSON array of Detections fields; [] checks tags in every Detections field",
     )
     parser.add_argument("--issue-tag", default=DEFAULT_ISSUE_TAG)
     args = parser.parse_args(argv)

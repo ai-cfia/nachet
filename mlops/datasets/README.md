@@ -200,6 +200,8 @@ point; rerun the audit/repair-only workflow against that field rather than
 attempting to recreate it.
 Set `audit-tag-issues=true` to tag invalid detections for review in the FiftyOne
 App; the default `bbox-needs-repair` tag can be changed with `box-issue-tag`.
+When audit and repair are enabled together, the workflow automatically enables
+audit tagging so repair can consume those tags.
 
 ### Audit boxes and existing splits
 
@@ -225,18 +227,25 @@ workflow logs the preexisting values among eligible samples before overwriting
 them.
 
 Correction is a separate gated operation. Set `repair-boxes-enabled=true` on a
-second run after reviewing the audit. The audit runs first without blocking the
-repair, then clips every safely repairable box to `[0, 1]` and removes the issue
-tag. If any selected box is unrepairable, no box coordinates are changed. The
-repair step re-audits the result and fails if any invalid box remains.
+second run after reviewing the tagged audit. Repair selects only detections with
+the configured issue tag, checks and calculates clipping once for those boxes,
+then clips safely repairable boxes to `[0, 1]` and removes the issue tag.
+Untagged boxes are neither inspected nor corrected. If any tagged box is
+unrepairable, no coordinates or tags are changed. Tags on already-valid boxes
+are cleared without changing their coordinates.
+
+A repair-only run reuses existing audit tags without running audit again:
 
 ```bash
 argo submit -n argo-workflows --from workflowtemplate/nachet-dataset-utilities \
   -p dataset-name=collection-01-review \
-  -p audit-enabled=true \
   -p repair-boxes-enabled=true \
   -p 'audit-label-sets=["boxes_combined"]'
 ```
+
+Repair does not run a full pre- or post-audit. Run audit separately for a fresh
+dataset-wide check. Avoid concurrent edits during repair: candidates are
+preflighted before mutation, but batched writes are not a dataset-wide transaction.
 
 Repair never changes labels, the `verified` tag, categories, detections, or image
 data. It only clips out-of-bounds normalized coordinates for boxes with positive

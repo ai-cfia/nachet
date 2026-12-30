@@ -46,6 +46,14 @@ def test_dataset_utilities_workflow_is_ordered_and_optional():
     assert steps[4][0]["when"] == (
         "{{=workflow.parameters['split-enabled'] == 'true'}}"
     )
+    audit_arguments = {
+        parameter["name"]: parameter["value"]
+        for parameter in steps[2][0]["arguments"]["parameters"]
+    }
+    assert audit_arguments["tag-issues"] == (
+        "{{=workflow.parameters['audit-tag-issues'] == 'true' || "
+        "workflow.parameters['repair-boxes-enabled'] == 'true' ? 'true' : 'false'}}"
+    )
     split_arguments = {
         parameter["name"]: parameter["value"]
         for parameter in steps[4][0]["arguments"]["parameters"]

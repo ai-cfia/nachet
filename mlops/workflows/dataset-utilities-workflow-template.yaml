@@ -28,7 +28,7 @@ spec:
         description: Set true to audit bounding boxes and report existing split values.
       - name: repair-boxes-enabled
         value: "false"
-        description: Explicitly correct repairable audited boxes. Requires audit-enabled.
+        description: Explicitly repair detections carrying box-issue-tag; can use tags from an earlier audit.
       - name: audit-label-sets
         value: "[]"
         description: JSON array of Detections fields to audit and repair; [] uses all fields.
@@ -37,7 +37,7 @@ spec:
         description: Optional Detections field whose eligible samples receive a split preflight.
       - name: audit-tag-issues
         value: "false"
-        description: Apply box-issue-tag to invalid detections during the audit.
+        description: Apply box-issue-tag during audit. Automatically enabled when repair is also enabled.
       - name: box-issue-tag
         value: bbox-needs-repair
         description: Detection tag used to locate audited bounding-box issues.
@@ -127,7 +127,7 @@ spec:
                 - name: split-label-field
                   value: "{{=workflow.parameters['audit-split-label-set'] != '' ? workflow.parameters['audit-split-label-set'] : (workflow.parameters['split-enabled'] == 'true' ? (workflow.parameters['merge-enabled'] == 'true' ? workflow.parameters['combined-label-set'] : workflow.parameters['split-label-set']) : '')}}"
                 - name: tag-issues
-                  value: "{{workflow.parameters.audit-tag-issues}}"
+                  value: "{{=workflow.parameters['audit-tag-issues'] == 'true' || workflow.parameters['repair-boxes-enabled'] == 'true' ? 'true' : 'false'}}"
                 - name: issue-tag
                   value: "{{workflow.parameters.box-issue-tag}}"
                 - name: fail-on-issues

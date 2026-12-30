@@ -40,16 +40,13 @@ def validate_parameters(
         and not split_enabled
     ):
         raise ValueError("Enable audit, repair, merge, or split")
-    if repair_boxes_enabled and not audit_enabled:
-        raise ValueError("Repair requires the audit step to run first")
-    if audit_enabled:
+    if audit_enabled or repair_boxes_enabled:
         parse_label_fields(audit_label_sets)
+        if not box_issue_tag.strip() or "." in box_issue_tag or "\x00" in box_issue_tag:
+            raise ValueError("Box issue tag must be nonempty and name a label tag")
+    if audit_enabled:
         if audit_split_label_set and not audit_split_label_set.strip():
             raise ValueError("Audit split label set must not be blank")
-        if audit_tag_issues and (
-            not box_issue_tag.strip() or "." in box_issue_tag or "\x00" in box_issue_tag
-        ):
-            raise ValueError("Box issue tag must be nonempty and name a label tag")
     if merge_enabled:
         try:
             sources = json.loads(source_label_sets)

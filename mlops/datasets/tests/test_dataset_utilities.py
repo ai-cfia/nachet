@@ -110,15 +110,17 @@ def test_combined_run_targets_the_merge_destination():
     )
 
 
-def test_audit_can_run_alone_but_repair_is_gated():
+def test_audit_and_tagged_repair_can_run_independently():
     validate(audit_enabled=True)
-    with pytest.raises(ValueError, match="Repair requires the audit step"):
-        validate(repair_boxes_enabled=True)
+    validate(repair_boxes_enabled=True)
 
 
-def test_audit_fields_must_be_a_json_array():
+@pytest.mark.parametrize("operation", ["audit_enabled", "repair_boxes_enabled"])
+def test_audit_and_repair_validate_fields_and_issue_tag(operation):
     with pytest.raises(ValueError, match="JSON array"):
-        validate(audit_enabled=True, audit_label_sets='{"boxes": true}')
+        validate(**{operation: True}, audit_label_sets='{"boxes": true}')
+    with pytest.raises(ValueError, match="Box issue tag"):
+        validate(**{operation: True}, box_issue_tag=" ")
 
 
 @pytest.mark.parametrize(
@@ -293,7 +295,23 @@ class AuditDetections:
     pass
 
 
-class AuditDataset:
+class AuditView:
+    def __init__(self, samples):
+        self.samples = samples
+
+    def select_fields(self, fields):
+        assert set(fields) <= {
+            "boxes_review",
+            "source_species",
+            "split",
+        }
+        return self
+
+    def iter_samples(self):
+        return iter(self.samples)
+
+
+class AuditDataset(AuditView):
     media_type = "image"
 
     def __init__(self):
@@ -345,16 +363,19 @@ class AuditDataset:
             "split": object(),
         }
 
-    def select_fields(self, fields):
-        assert set(fields) <= {
-            "boxes_review",
-            "source_species",
-            "split",
-        }
-        return self
-
-    def iter_samples(self):
-        return iter(self.samples)
+    def match_labels(self, *, tags, fields):
+        return AuditView(
+            [
+                sample
+                for sample in self.samples
+                if any(
+                    set(tags).intersection(detection.tags or ())
+                    for field in fields
+                    if (labels := sample.get_field(field)) is not None
+                    for detection in labels.detections
+                )
+            ]
+        )
 
     def set_values(self, field, updates, key_field):
         assert key_field == "id"
@@ -394,14 +415,80 @@ def test_dataset_audit_reports_boxes_and_preexisting_splits(monkeypatch):
 
 def test_gated_repair_corrects_boxes_and_removes_audit_tag(monkeypatch):
     dataset = audit_fake(monkeypatch)
+    audit_dataset.audit_dataset("review", ["boxes_review"], tag_issues=True)
+    dataset.writes.clear()
 
     result = repair_bounding_boxes.repair_bounding_boxes("review", ["boxes_review"])
 
     detection = dataset.samples[0].values["boxes_review"].detections[0]
     assert result == {"repaired_boxes": 1}
     assert detection.bounding_box == pytest.approx([0.1, 0.0, 0.2, 0.25])
-    assert "bbox-needs-repair" not in detection.tags
-    assert len(dataset.writes) >= 2
+    assert detection.tags == ["verified"]
+    assert len(dataset.writes) == 1
+
+
+def test_repair_only_inspects_custom_tagged_detections_once(monkeypatch):
+    dataset = audit_fake(monkeypatch)
+    labels = dataset.samples[0].values["boxes_review"]
+    target = labels.detections[0]
+    target.tags.append("custom-issue")
+    untagged = SimpleNamespace(
+        id="untagged",
+        tags=["verified"],
+        bounding_box=[2, 0.1, 0.2, 0.2],
+    )
+    labels.detections.append(untagged)
+    inspected = []
+    inspect = repair_bounding_boxes.inspect_bounding_box
+
+    def track_inspection(bbox, **kwargs):
+        inspected.append(list(bbox))
+        return inspect(bbox, **kwargs)
+
+    monkeypatch.setattr(repair_bounding_boxes, "inspect_bounding_box", track_inspection)
+    monkeypatch.setattr(
+        audit_dataset, "audit_dataset", lambda *a, **k: pytest.fail("Audit reran")
+    )
+
+    result = repair_bounding_boxes.repair_bounding_boxes(
+        "review", ["boxes_review"], issue_tag="custom-issue"
+    )
+
+    assert result == {"repaired_boxes": 1}
+    assert inspected == [[0.1, -0.05, 0.2, 0.3]]
+    assert target.tags == ["verified"]
+    assert untagged.bounding_box == [2, 0.1, 0.2, 0.2]
+    assert untagged.tags == ["verified"]
+    assert dataset.writes[0][1]["bad-box"].detections == [target, untagged]
+
+
+def test_repair_without_issue_tags_is_a_logged_noop(monkeypatch, caplog):
+    dataset = audit_fake(monkeypatch)
+    monkeypatch.setattr(
+        repair_bounding_boxes,
+        "inspect_bounding_box",
+        lambda *a, **k: pytest.fail("Untagged box inspected"),
+    )
+    with caplog.at_level(logging.INFO, logger=repair_bounding_boxes.__name__):
+        result = repair_bounding_boxes.repair_bounding_boxes("review", ["boxes_review"])
+
+    assert result == {"repaired_boxes": 0}
+    assert dataset.writes == []
+    assert "No detections tagged 'bbox-needs-repair'" in caplog.text
+
+
+def test_repair_clears_stale_tags_without_changing_valid_coordinates(monkeypatch):
+    dataset = audit_fake(monkeypatch)
+    detection = dataset.samples[1].values["boxes_review"].detections[0]
+    detection.tags.append("bbox-needs-repair")
+    original = list(detection.bounding_box)
+
+    result = repair_bounding_boxes.repair_bounding_boxes("review", ["boxes_review"])
+
+    assert result == {"repaired_boxes": 0}
+    assert detection.bounding_box == original
+    assert detection.tags == ["verified"]
+    assert list(dataset.writes[0][1]) == ["no-split"]
 
 
 def test_merge_box_validation_uses_shared_coordinate_invariants():
@@ -425,11 +512,17 @@ def test_merge_box_validation_uses_shared_coordinate_invariants():
 def test_repair_refuses_unrepairable_boxes_without_correcting_any(monkeypatch):
     dataset = audit_fake(monkeypatch)
     detection = dataset.samples[0].values["boxes_review"].detections[0]
-    detection.bounding_box = [2, 0.1, 0.2, 0.2]
+    detection.tags.append("bbox-needs-repair")
+    unsafe = dataset.samples[1].values["boxes_review"].detections[0]
+    unsafe.bounding_box = [2, 0.1, 0.2, 0.2]
+    unsafe.tags.append("bbox-needs-repair")
     original = list(detection.bounding_box)
 
-    with pytest.raises(ValueError, match="unrepairable boxes"):
+    with pytest.raises(ValueError, match="unrepairable tagged box.*no-split"):
         repair_bounding_boxes.repair_bounding_boxes("review", ["boxes_review"])
 
     assert detection.bounding_box == original
     assert "bbox-needs-repair" in detection.tags
+    assert unsafe.bounding_box == [2, 0.1, 0.2, 0.2]
+    assert "bbox-needs-repair" in unsafe.tags
+    assert dataset.writes == []
