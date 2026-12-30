@@ -6,7 +6,7 @@ from copy import deepcopy
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 import pytest_asyncio
@@ -246,7 +246,8 @@ def fiftyone_stub(monkeypatch, handoff):
                 get_field=fields.get,
             )
         )
-    collection = Mock()
+    collection = MagicMock()
+    collection.__len__.return_value = len(samples)
     collection.iter_samples.return_value = iter(samples)
 
     def export(**kwargs):
@@ -273,6 +274,29 @@ def test_fiftyone_export_only_requests_labels_with_absolute_paths(
     assert not Path(kwargs["labels_path"]).exists()  # temporary JSON is cleaned up
     assert reviewed.images[1].sources[0].fiftyone_sample_id == "1"
     assert reviewed.annotations[0].bbox == handoff[0]["annotations"][0]["bbox"]
+
+
+def test_fiftyone_export_reports_sample_and_coco_progress(fiftyone_stub):
+    _, collection = fiftyone_stub
+    reports = []
+
+    export_collection(
+        collection,
+        "corrected_detections",
+        progress=lambda total, completed, current: reports.append(
+            (total, completed, current)
+        ),
+    )
+
+    assert reports[0] == (2, 0, "loading FiftyOne samples")
+    assert reports[1][0:2] == (2, 0)
+    assert "scan sample_id=0" in reports[1][2]
+    assert reports[-4:] == [
+        (2, 2, "validated sample_id=1"),
+        (2, 2, "writing COCO for 2 releasable samples"),
+        (2, 2, "validating COCO images=2 annotations=1"),
+        (2, 2, "COCO remapped images=2 annotations=1"),
+    ]
 
 
 def test_fiftyone_export_preserves_edge_aligned_boxes_through_coco(

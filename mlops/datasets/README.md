@@ -679,6 +679,9 @@ completes), and the current image, annotation, or object key. Python exceptions 
 failure report with the stage, last operation, and exception type without logging
 exception text or credentials. If the pod is terminated externally, its last
 heartbeat identifies the work in flight.
+During `prepare-release`, `exporting-fiftyone` reports scanned/total FiftyOne
+samples, the sample currently being validated, and transitions such as COCO
+serialization and validation.
 ETA is an estimate based on completed items, not a workflow timeout.
 
 The CLI sends progress to stderr and keeps stdout as JSON for Argo's published

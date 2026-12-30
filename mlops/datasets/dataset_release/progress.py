@@ -21,6 +21,8 @@ class ReleaseProgress:
     total_crops: int = 0
     images: int = 0
     crops: int = 0
+    total_samples: int = 0
+    samples: int = 0
     current: str = "starting"
     started: float = field(default_factory=monotonic)
     _lock: LockType = field(default_factory=Lock, repr=False)
@@ -34,29 +36,63 @@ class ReleaseProgress:
             if current is not None:
                 self.current = current
 
+    def set_sample_counts(
+        self, *, total_samples: int, samples: int, current: str | None = None
+    ) -> None:
+        with self._lock:
+            self.total_samples = total_samples
+            self.samples = samples
+            if current is not None:
+                self.current = current
+
     def report(self, status: str, *, error_type: str | None = None) -> None:
         with self._lock:
-            images, crops, current = self.images, self.crops, self.current
+            (
+                images,
+                crops,
+                samples,
+                total_images,
+                total_crops,
+                total_samples,
+                current,
+            ) = (
+                self.images,
+                self.crops,
+                self.samples,
+                self.total_images,
+                self.total_crops,
+                self.total_samples,
+                self.current,
+            )
         elapsed = monotonic() - self.started
-        completed = images + crops
-        total = self.total_images + self.total_crops
-        rate = completed / elapsed if elapsed > 0 else 0
-        eta = f"{(total - completed) / rate:.1f}" if rate > 0 and total else "unknown"
+        count_metrics = []
+        timing_metrics = []
+        if total_samples:
+            completed = samples
+            total = total_samples
+            count_metrics.append(f"samples={samples}/{total_samples}")
+        elif total_images or total_crops:
+            completed = images + crops
+            total = total_images + total_crops
+            count_metrics.append(f"images={images}/{total_images}")
+            count_metrics.append(f"crops={crops}/{total_crops}")
+        else:
+            completed = total = 0
+        if total:
+            rate = completed / elapsed if elapsed > 0 else 0
+            eta = f"{max(total - completed, 0) / rate:.1f}" if rate > 0 else "unknown"
+            timing_metrics.extend((f"rate_items_s={rate:.2f}", f"eta_s={eta}"))
         log = logger.error if error_type else logger.info
         log(
-            "Dataset release {}: release={}/{} stage={} images={}/{} crops={}/{} "
-            "elapsed_s={:.1f} rate_items_s={:.2f} eta_s={} current={}{}",
+            "Dataset release {}: release={}/{} stage={}{} elapsed_s={:.1f}{} "
+            "current={}{}",
             status,
             self.name,
             self.version,
             self.stage,
-            images,
-            self.total_images,
-            crops,
-            self.total_crops,
+            f" {' '.join(count_metrics)}" if count_metrics else "",
             elapsed,
-            rate,
-            eta,
+            f" {' '.join(timing_metrics)}" if timing_metrics else "",
             current,
             f" error_type={error_type}" if error_type else "",
         )
@@ -70,8 +106,16 @@ def release_stage(
     *,
     images: int = 0,
     crops: int = 0,
+    current: str = "starting",
 ) -> Iterator[ReleaseProgress]:
-    progress = ReleaseProgress(name, version, stage, images, crops)
+    progress = ReleaseProgress(
+        name,
+        version,
+        stage,
+        total_images=images,
+        total_crops=crops,
+        current=current,
+    )
     finished = Event()
 
     def report_progress() -> None:

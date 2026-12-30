@@ -8,7 +8,7 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -167,6 +167,7 @@ def export_collection(
     sha256_field: str = "sha256",
     split_field: str = "split",
     sources_field: str = "sources",
+    progress: Callable[[int, int, str], None] | None = None,
 ) -> tuple[ReviewedCoco, list[ImageMembership]]:
     """Export reviewed labels and memberships from a FiftyOne dataset or view.
 
@@ -184,6 +185,10 @@ def export_collection(
         collection = collection.filter_labels(
             label_field, fo.ViewField("tags").contains([tag]), only_matches=True
         )
+    total_samples = len(collection)
+    scanned_samples = 0
+    if progress is not None:
+        progress(total_samples, 0, "loading FiftyOne samples")
     memberships = []
     valid_sample_ids = []
     image_dimensions = {}
@@ -192,9 +197,18 @@ def export_collection(
     species_with_splits = set()
     split_counts = {"train": 0, "validation": 0, "test": 0}
     for sample in collection.iter_samples():
+        if progress is not None:
+            progress(total_samples, scanned_samples, f"scan sample_id={sample.id}")
         split = sample_field(sample, split_field)
         if not isinstance(split, str) or split not in split_counts:
             skipped_without_valid_split += 1
+            scanned_samples += 1
+            if progress is not None:
+                progress(
+                    total_samples,
+                    scanned_samples,
+                    f"skipped sample_id={sample.id}: no valid {split_field}",
+                )
             continue
         filepath = sample.filepath
         metadata = getattr(sample, "metadata", None)
@@ -241,6 +255,13 @@ def export_collection(
                 sources=sources,
             )
         )
+        scanned_samples += 1
+        if progress is not None:
+            progress(
+                total_samples,
+                scanned_samples,
+                f"validated sample_id={sample.id}",
+            )
     logger.info(
         "FiftyOne release selection: species_with_splits={}, split_counts={}, "
         "releasable_samples={}, skipped_without_valid_split={}",
@@ -275,6 +296,12 @@ def export_collection(
         collection = collection.select(valid_sample_ids)
     with TemporaryDirectory(prefix="nachet-coco-") as temporary:
         labels = Path(temporary) / "coco.json"
+        if progress is not None:
+            progress(
+                total_samples,
+                scanned_samples,
+                f"writing COCO for {len(valid_sample_ids)} releasable samples",
+            )
         collection.export(
             dataset_type=fo.types.COCODetectionDataset,
             label_field=label_field,
@@ -284,6 +311,13 @@ def export_collection(
             extra_attrs=True,
         )
         coco = json.loads(labels.read_text(encoding="utf-8"))
+    if progress is not None:
+        progress(
+            total_samples,
+            scanned_samples,
+            f"validating COCO images={len(coco.get('images', []))} "
+            f"annotations={len(coco.get('annotations', []))}",
+        )
     for image in coco.get("images", []):
         dimensions = image_dimensions.get(path_identity(image["file_name"]))
         if dimensions is None or dimensions != (
@@ -308,6 +342,13 @@ def export_collection(
         )
         for index, image in enumerate(coco["images"])
     ]
+    if progress is not None:
+        progress(
+            total_samples,
+            scanned_samples,
+            f"COCO remapped images={len(reviewed.images)} "
+            f"annotations={len(reviewed.annotations)}",
+        )
     return reviewed, ordered
 
 
@@ -422,6 +463,7 @@ async def export_fiftyone_collection(
     sha256_field: str = "sha256",
     split_field: str = "split",
     sources_field: str = "sources",
+    progress: Callable[[int, int, str], None] | None = None,
 ) -> tuple[ReviewedCoco, list[ImageMembership]]:
     """Load and validate reviewed labels without mutating release state."""
     _require_fiftyone_database_uri()
@@ -437,6 +479,7 @@ async def export_fiftyone_collection(
         sha256_field=sha256_field,
         split_field=split_field,
         sources_field=sources_field,
+        progress=progress,
     )
     return coco, members
 
