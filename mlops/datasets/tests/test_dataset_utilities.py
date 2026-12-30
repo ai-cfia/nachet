@@ -320,7 +320,7 @@ class AuditDataset(AuditView):
     media_type = "image"
 
     def __init__(self):
-        self.samples = [
+        samples = [
             SimpleNamespace(
                 id="bad-box",
                 values={
@@ -356,6 +356,7 @@ class AuditDataset(AuditView):
                 },
             ),
         ]
+        super().__init__(samples)
         for sample in self.samples:
             sample.get_field = sample.values.get
         self.writes = []
