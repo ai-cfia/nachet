@@ -29,6 +29,55 @@ def workflow(component):
 
 
 class ImagePublishingTest(unittest.TestCase):
+    def test_enum_options_use_block_style(self):
+        workflow_dir = WORKFLOWS.parents[1] / "mlops/workflows"
+        inline = re.compile(r"^\s+enum:\s+\[", re.MULTILINE)
+        for path in workflow_dir.glob("*-workflow-template.yaml"):
+            with self.subTest(path=path.name):
+                self.assertIsNone(inline.search(path.read_text()))
+
+    def test_all_workflow_image_parameters_have_explicit_defaults(self):
+        for path in (WORKFLOWS.parents[1] / "mlops/workflows").glob(
+            "*-workflow-template.yaml"
+        ):
+            config = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+            for parameter in config["spec"].get("arguments", {}).get("parameters", []):
+                if parameter["name"] == "image" or parameter["name"].endswith("-image"):
+                    with self.subTest(path=path.name, parameter=parameter["name"]):
+                        self.assertIn("value", parameter)
+                        self.assertNotIn(":main", parameter["value"])
+            if config["metadata"]["name"] == "nachet-model-release":
+                release = next(
+                    item
+                    for item in config["spec"]["templates"]
+                    if item["name"] == "release-selected"
+                )
+                release_step = next(
+                    item
+                    for group in release["steps"]
+                    for item in group
+                    if item["name"] == "release"
+                )
+                trainer = next(
+                    item
+                    for item in release_step["arguments"]["parameters"]
+                    if item["name"] == "trainer-image"
+                )
+                self.assertIn("classifier-trainer:0.3.31", trainer["value"])
+                self.assertIn("detector-trainer:0.3.30", trainer["value"])
+            for template in config["spec"].get("templates", []):
+                for parameter in template.get("inputs", {}).get("parameters", []):
+                    if parameter["name"] == "image" or parameter["name"].endswith(
+                        "-image"
+                    ):
+                        if default := parameter.get("default"):
+                            with self.subTest(
+                                path=path.name,
+                                template=template["name"],
+                                parameter=parameter["name"],
+                            ):
+                                self.assertNotIn(":main", default)
+
     def test_remote_actions_are_sha_pinned(self):
         pattern = re.compile(r"uses:\s*(?:\n\s*)?([^\s#]+)")
         for path in WORKFLOWS.glob("*.y*ml"):

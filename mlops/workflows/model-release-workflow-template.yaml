@@ -13,18 +13,20 @@ spec:
   arguments:
     parameters:
       - name: trainer-image
-        description: Full trainer image reference. Defaults to the main build for model-kind.
+        description: Full trainer image reference. Defaults to the versioned build for model-kind.
         value: ""
       - name: export-image
         description: Full export image reference. Use a digest to pin the build.
-        value: ghcr.io/ai-cfia/nachet-export:main
+        value: ghcr.io/ai-cfia/nachet-export:0.2.3
       - name: utility-image
         description: >-
           Full utility image reference for checkpoint selection and staging.
           Use a digest to pin the build.
-        value: ghcr.io/ai-cfia/nachet-utility:main
+        value: ghcr.io/ai-cfia/nachet-utility:0.2.0
       - name: model-kind
-        enum: [classifier, detector]
+        enum:
+          - classifier
+          - detector
       - name: training-run
         description: Training workflow containing the evaluated checkpoints.
       - name: checkpoints
@@ -37,7 +39,10 @@ spec:
         value: "[]"
       - name: gpu-node
         value: ai-lab-1
-        enum: [ai-lab-1, ai-lab-2, ai-lab-3]
+        enum:
+          - ai-lab-1
+          - ai-lab-2
+          - ai-lab-3
   templates:
     - name: release-selected
       inputs:
@@ -46,9 +51,9 @@ spec:
           - name: trainer-image
             default: ""
           - name: export-image
-            default: ghcr.io/ai-cfia/nachet-export:main
+            default: ghcr.io/ai-cfia/nachet-export:0.2.3
           - name: utility-image
-            default: ghcr.io/ai-cfia/nachet-utility:main
+            default: ghcr.io/ai-cfia/nachet-utility:0.2.0
           - name: training-run
           - name: checkpoints
           - name: mlflow-run-id
@@ -90,7 +95,7 @@ spec:
                 - name: model-kind
                   value: "{{inputs.parameters.model-kind}}"
                 - name: trainer-image
-                  value: "{{=sprig.default('ghcr.io/ai-cfia/nachet-' + inputs.parameters['model-kind'] + '-trainer:main', inputs.parameters['trainer-image'])}}"
+                  value: "{{=sprig.default(inputs.parameters['model-kind'] == 'classifier' ? 'ghcr.io/ai-cfia/nachet-classifier-trainer:0.3.31' : 'ghcr.io/ai-cfia/nachet-detector-trainer:0.3.30', inputs.parameters['trainer-image'])}}"
                 - name: export-image
                   value: "{{inputs.parameters.export-image}}"
                 - name: utility-image
@@ -122,11 +127,15 @@ spec:
             description: Choose one evaluated checkpoint to release, or none to finish.
           - name: quantize
             default: "false"
-            enum: ["false", "true"]
+            enum:
+              - "false"
+              - "true"
             description: Also export and evaluate the AVX512 INT8 variant on CPU.
           - name: device
             default: cuda
-            enum: [cpu, cuda]
+            enum:
+              - cpu
+              - cuda
             description: Device for FP32 and classifier FP16 evaluation.
       outputs:
         parameters:
@@ -487,7 +496,9 @@ spec:
           - name: browser-results
           - name: approve
             default: "no"
-            enum: ["no", "yes"]
+            enum:
+              - "no"
+              - "yes"
             description: Choose yes only after reviewing all converted-model results in MLflow.
           - name: repo-id
             default: ""

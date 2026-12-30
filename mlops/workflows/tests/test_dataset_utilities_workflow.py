@@ -25,6 +25,15 @@ def test_dataset_utilities_workflow_is_ordered_and_optional():
     assert parameters["box-issue-tag"]["value"] == "bbox-needs-repair"
     assert parameters["split-percentages"]["value"] == "70,15,15"
     assert parameters["randomization-seed"]["value"] == "31337"
+    for name in (
+        "merge-enabled",
+        "split-enabled",
+        "audit-enabled",
+        "repair-boxes-enabled",
+        "audit-tag-issues",
+    ):
+        assert parameters[name]["enum"] == ["false", "true"]
+        assert all(isinstance(value, str) for value in parameters[name]["enum"])
 
     steps = templates["dataset-utilities"]["steps"]
     assert [[step["name"] for step in group] for group in steps] == [
@@ -86,7 +95,7 @@ def test_dataset_utilities_workflow_is_ordered_and_optional():
         "dataset_curation.repair_bounding_boxes",
     ]
     assert parameters["curation-image"]["value"] == (
-        "ghcr.io/ai-cfia/nachet-dataset-release:main"
+        "ghcr.io/ai-cfia/nachet-dataset-release:0.3.7"
     )
 
 

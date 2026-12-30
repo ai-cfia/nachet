@@ -14,6 +14,36 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
             (WORKFLOWS / "dataset-release-workflow-template.yaml").read_text(),
         )["spec"]
 
+    def test_publish_and_validation_have_two_hour_execution_budgets(self):
+        templates = {item["name"]: item for item in self.release["templates"]}
+        for name in ("publish", "validate"):
+            with self.subTest(stage=name):
+                self.assertEqual(templates[name]["activeDeadlineSeconds"], 120 * 60)
+        self.assertEqual(templates["prepare-release"]["activeDeadlineSeconds"], 1800)
+
+    def test_log_level_is_configurable_and_reaches_every_step(self):
+        parameters = {
+            item["name"]: item for item in self.release["arguments"]["parameters"]
+        }
+        self.assertEqual(parameters["log-level"]["value"], "INFO")
+        self.assertEqual(parameters["log-level"]["enum"], ["INFO", "DEBUG"])
+        templates = {item["name"]: item for item in self.release["templates"]}
+        steps = [group[0] for group in templates["release"]["steps"]]
+        for step in steps:
+            self.assertIn(
+                {
+                    "name": "log-level",
+                    "value": "{{inputs.parameters.log-level}}",
+                },
+                step["arguments"]["parameters"],
+            )
+        for name in ("prepare-release", "publish", "validate"):
+            env = {
+                item["name"]: item.get("value")
+                for item in templates[name]["container"].get("env", [])
+            }
+            self.assertEqual(env["LOGURU_LEVEL"], "{{inputs.parameters.log-level}}")
+
     def test_training_release_preflight_precedes_gpu_and_checks_the_same_input(self):
         identity = ("dataset-name", "dataset-version", "expected-manifest-sha256")
         utilities = yaml.safe_load(
@@ -133,7 +163,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 self.assertEqual(defaults["evaluation-sets"], "[]")
                 self.assertEqual(
                     defaults["dataset-image"],
-                    "ghcr.io/ai-cfia/nachet-dataset-release:main",
+                    "ghcr.io/ai-cfia/nachet-dataset-release:0.3.7",
                 )
                 args = preflight["args"]
                 self.assertEqual(
@@ -266,7 +296,10 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 "nachet-preparation-cold-s3",
             )
         for stage in ("publish", "validate"):
-            self.assertNotIn("env", templates[stage]["container"])
+            self.assertEqual(
+                [item["name"] for item in templates[stage]["container"]["env"]],
+                ["LOGURU_LEVEL"],
+            )
 
     def test_normal_release_validates_the_exact_hash_returned_by_publication(self):
         templates = {item["name"]: item for item in self.release["templates"]}
@@ -304,7 +337,9 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
             item["name"]: item.get("value")
             for item in self.release["arguments"]["parameters"]
         }
-        self.assertIsNone(parameters["image"])
+        self.assertEqual(
+            parameters["image"], "ghcr.io/ai-cfia/nachet-dataset-release:0.3.7"
+        )
         self.assertEqual(parameters["fiftyone-dataset-name"], "")
         self.assertEqual(parameters["label-set-name"], "")
         self.assertEqual(parameters["container"], "nachet-seed-image-dataset")
@@ -316,6 +351,14 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(source_mode["enum"], ["fiftyone", "publish-only"])
         self.assertEqual(parameters["generate-crops"], "false")
+        self.assertEqual(
+            next(
+                parameter
+                for parameter in self.release["arguments"]["parameters"]
+                if parameter["name"] == "generate-crops"
+            )["enum"],
+            ["false", "true"],
+        )
         self.assertNotIn("conversion-settings", parameters)
         generate_crops = next(
             item
@@ -334,7 +377,10 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
         release_parameters = {
             item["name"]: item for item in templates["release"]["inputs"]["parameters"]
         }
-        self.assertNotIn("default", release_parameters["image"])
+        self.assertEqual(
+            release_parameters["image"]["default"],
+            "ghcr.io/ai-cfia/nachet-dataset-release:0.3.7",
+        )
         for name in (
             "fiftyone-dataset-name",
             "label-set-name",

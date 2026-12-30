@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, date
+from time import monotonic
 from typing import Any
 from uuid import UUID
 
 from blob.exceptions import BlobAlreadyExistsError
+from loguru import logger
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -28,6 +30,7 @@ from .contract import (
     sha256,
 )
 from .errors import ReleaseConflict, ReleaseNotReady
+from .progress import release_stage
 from .registry import DatasetMembership, DatasetRelease
 from .storage import BlobStorage
 
@@ -138,14 +141,19 @@ class DatasetController:
         """Validate and export verified labels, then save a matching draft."""
         from . import fiftyone_export
 
-        coco, members = await fiftyone_export.export_fiftyone_collection(
-            dataset_name,
-            label_field,
-            label_tag="verified",
-            sha256_field="image_sha256",
-        )
-        await self.catalog._ensure_draft(metadata)
-        await self.catalog.prepare(metadata.name, metadata.version, coco, members)
+        with release_stage(
+            metadata.name, metadata.version, "exporting-fiftyone"
+        ) as progress:
+            progress.update(current=f"dataset={dataset_name!r} field={label_field!r}")
+            coco, members = await fiftyone_export.export_fiftyone_collection(
+                dataset_name,
+                label_field,
+                label_tag="verified",
+                sha256_field="image_sha256",
+            )
+        with release_stage(metadata.name, metadata.version, "saving-reviewed-labels"):
+            await self.catalog._ensure_draft(metadata)
+            await self.catalog.prepare(metadata.name, metadata.version, coco, members)
         return await self.catalog.spec(metadata.name, metadata.version)
 
     async def prepare_coco(self, name: str, version: str, coco: dict) -> ReleaseSpec:
@@ -354,17 +362,35 @@ class DatasetController:
         the release ready. Database-backed JSON is generated from catalog entities;
         legacy snapshots retain their immutable blob representation.
         """
+        started = monotonic()
         if isinstance(spec, str):
             if version is None:
                 raise ValueError("Publishing by name requires a version")
-            spec = await self.catalog.spec(spec, version)
-        # Re-validate at the boundary in case nested mutable lists were edited.
-        spec = ReleaseSpec.model_validate(spec.model_dump(mode="json"))
-        recipe = crop_recipe() if spec.generate_crops else None
-        request_hash = self._request_hash(spec, recipe)
+            with release_stage(spec, version, "loading-specification"):
+                spec = await self.catalog.spec(spec, version)
+        with release_stage(spec.name, spec.version, "validating-specification"):
+            # Re-validate at the boundary in case nested mutable lists were edited.
+            spec = ReleaseSpec.model_validate(spec.model_dump(mode="json"))
+            recipe = crop_recipe() if spec.generate_crops else None
+            request_hash = self._request_hash(spec, recipe)
 
-        registration = await self._claim(spec, request_hash, recipe)
+        logger.info(
+            "Publishing dataset release: release={}/{} images={} annotations={} "
+            "generate_crops={}",
+            spec.name,
+            spec.version,
+            len(spec.coco.images),
+            len(spec.coco.annotations),
+            spec.generate_crops,
+        )
+        with release_stage(spec.name, spec.version, "claiming-release"):
+            registration = await self._claim(spec, request_hash, recipe)
         if registration.status == "ready":
+            logger.info(
+                "Dataset release already ready; verifying existing media: release={}/{}",
+                spec.name,
+                spec.version,
+            )
             await self.load_verified_release(
                 spec.name, spec.version, registration.manifest_sha256
             )
@@ -372,12 +398,17 @@ class DatasetController:
 
         if registration.database_backed:
             # Read the claimed entities rather than trusting the caller's copy.
-            spec = await self.catalog.spec(spec.name, spec.version)
+            with release_stage(
+                spec.name, spec.version, "loading-claimed-specification"
+            ):
+                spec = await self.catalog.spec(spec.name, spec.version)
 
         images, crops = await self._prepare_media(spec)
         if registration.database_backed:
-            await self.catalog.record_outputs(registration.id, images, crops)
-            manifest = await self.catalog.manifest(registration, spec)
+            with release_stage(spec.name, spec.version, "recording-outputs"):
+                await self.catalog.record_outputs(registration.id, images, crops)
+            with release_stage(spec.name, spec.version, "building-manifest"):
+                manifest = await self.catalog.manifest(registration, spec)
         else:
             coco = await self._put_unchanged(
                 f"releases/{spec.name}/{spec.version}/coco.json",
@@ -398,11 +429,22 @@ class DatasetController:
                 images=sorted(images.values(), key=lambda item: item.key),
                 crops=crops,
             )
-        manifest_sha256 = await self._store_manifest(registration, manifest)
+        with release_stage(spec.name, spec.version, "storing-manifest"):
+            manifest_sha256 = await self._store_manifest(registration, manifest)
 
         # Make the version selectable only after its complete snapshot is verified.
         await self._validate(manifest, spec.coco)
-        return await self._mark_ready(registration, request_hash, manifest_sha256)
+        with release_stage(spec.name, spec.version, "marking-ready"):
+            result = await self._mark_ready(registration, request_hash, manifest_sha256)
+        logger.info(
+            "Dataset release ready: release={}/{} images={} crops={} elapsed_s={:.1f}",
+            spec.name,
+            spec.version,
+            len(images),
+            len(crops),
+            monotonic() - started,
+        )
+        return result
 
     @staticmethod
     def _request_hash(spec: ReleaseSpec, recipe: dict[str, Any] | None) -> str:
@@ -434,39 +476,57 @@ class DatasetController:
             annotations.setdefault(annotation.image_id, []).append(annotation)
         images: dict[str, FileReference] = {}
         crops: list[CropReference] = []
-        for image in spec.coco.images:
-            data = await self.storage.download_blob(self.container, image.file_name)
-            digest = sha256(data)
-            if image.file_name != f"png/detection/{digest}.png":
-                raise ValueError(
-                    f"PNG bytes do not match hash filename: {image.file_name}"
+        with release_stage(
+            spec.name,
+            spec.version,
+            "preparing-media",
+            images=len(spec.coco.images),
+            crops=len(spec.coco.annotations) if spec.generate_crops else 0,
+        ) as progress:
+            for image in spec.coco.images:
+                progress.update(
+                    current=f"download image_id={image.id} key={image.file_name}"
                 )
-            try:
-                decoded = decode_png(data, (image.width, image.height))
-            except ValueError as error:
-                raise ValueError(
-                    f"Image dimensions/format do not match COCO: {image.id}"
-                ) from error
-            images[image.file_name] = FileReference(
-                key=image.file_name, sha256=digest, size=len(data)
-            )
-            if spec.generate_crops:
-                for annotation in annotations.get(image.id, []):
-                    box, crop = crop_image(decoded, annotation.bbox)
-                    key = f"png/classification/{sha256(crop)}.png"
-                    reference = await self._put_unchanged(key, crop, "image/png")
-                    crops.append(
-                        CropReference(
-                            image_id=image.id,
-                            annotation_id=annotation.id,
-                            category_id=annotation.category_id,
-                            split=image.split,
-                            pixel_box=box,
-                            file=reference,
-                        )
+                data = await self.storage.download_blob(self.container, image.file_name)
+                progress.update(current=f"decode image_id={image.id}")
+                digest = sha256(data)
+                if image.file_name != f"png/detection/{digest}.png":
+                    raise ValueError(
+                        f"PNG bytes do not match hash filename: {image.file_name}"
                     )
-        if spec.generate_crops and not crops:
-            raise ValueError("A classifier-ready release requires at least one crop")
+                try:
+                    decoded = decode_png(data, (image.width, image.height))
+                except ValueError as error:
+                    raise ValueError(
+                        f"Image dimensions/format do not match COCO: {image.id}"
+                    ) from error
+                images[image.file_name] = FileReference(
+                    key=image.file_name, sha256=digest, size=len(data)
+                )
+                if spec.generate_crops:
+                    for annotation in annotations.get(image.id, []):
+                        progress.update(
+                            current=f"crop image_id={image.id} annotation_id={annotation.id}"
+                        )
+                        box, crop = crop_image(decoded, annotation.bbox)
+                        key = f"png/classification/{sha256(crop)}.png"
+                        reference = await self._put_unchanged(key, crop, "image/png")
+                        crops.append(
+                            CropReference(
+                                image_id=image.id,
+                                annotation_id=annotation.id,
+                                category_id=annotation.category_id,
+                                split=image.split,
+                                pixel_box=box,
+                                file=reference,
+                            )
+                        )
+                        progress.update(crops=1)
+                progress.update(images=1)
+            if spec.generate_crops and not crops:
+                raise ValueError(
+                    "A classifier-ready release requires at least one crop"
+                )
         return images, crops
 
     async def _store_manifest(
@@ -534,39 +594,50 @@ class DatasetController:
         ReleaseNotReady; conflicting identities or checksums raise ReleaseConflict.
         Set verify_media=False for readers that verify each media object on access.
         """
-        registration = await self.get_release_registration(name, version)
-        if registration.status != "ready" or registration.manifest_sha256 is None:
-            raise ReleaseNotReady(f"Release is incomplete: {name}/{version}")
-        if (
-            expected_manifest_sha256
-            and expected_manifest_sha256 != registration.manifest_sha256
-        ):
-            raise ReleaseConflict("Pinned release differs from the selected version")
-        if registration.database_backed:
-            spec = await self.catalog.spec(name, version)
-            manifest = await self.catalog.manifest(registration, spec)
-            data = manifest.document()
-        else:
-            data = await self.storage.download_blob(
-                self.container, registration.manifest_key
-            )
-        if sha256(data) != registration.manifest_sha256:
-            raise ReleaseConflict("Published release manifest checksum mismatch")
-        manifest = ReleaseManifest.model_validate_json(data)
-        if (
-            manifest.release_id != registration.id
-            or manifest.name != name
-            or manifest.version != version
-            or manifest.author != registration.author
-            or manifest.created_at != registration.created_at
-            or manifest.request_sha256 != registration.request_sha256
-            or ReleaseMetadata.model_validate(
-                manifest.model_dump(include=set(ReleaseMetadata.model_fields))
-            )
-            != registration.metadata()
-        ):
-            raise ReleaseConflict("Manifest identity does not match its registration")
-        coco = ReviewedCoco.model_validate_json(await self.read_file(manifest.coco))
+        with release_stage(name, version, "loading-manifest"):
+            registration = await self.get_release_registration(name, version)
+            if registration.status != "ready" or registration.manifest_sha256 is None:
+                raise ReleaseNotReady(f"Release is incomplete: {name}/{version}")
+            if (
+                expected_manifest_sha256
+                and expected_manifest_sha256 != registration.manifest_sha256
+            ):
+                raise ReleaseConflict(
+                    "Pinned release differs from the selected version"
+                )
+            if registration.database_backed:
+                spec = await self.catalog.spec(name, version)
+                manifest = await self.catalog.manifest(registration, spec)
+                data = manifest.document()
+            else:
+                data = await self.storage.download_blob(
+                    self.container, registration.manifest_key
+                )
+            if sha256(data) != registration.manifest_sha256:
+                raise ReleaseConflict("Published release manifest checksum mismatch")
+            manifest = ReleaseManifest.model_validate_json(data)
+            if (
+                manifest.release_id != registration.id
+                or manifest.name != name
+                or manifest.version != version
+                or manifest.author != registration.author
+                or manifest.created_at != registration.created_at
+                or manifest.request_sha256 != registration.request_sha256
+                or ReleaseMetadata.model_validate(
+                    manifest.model_dump(include=set(ReleaseMetadata.model_fields))
+                )
+                != registration.metadata()
+            ):
+                raise ReleaseConflict(
+                    "Manifest identity does not match its registration"
+                )
+            coco = ReviewedCoco.model_validate_json(await self.read_file(manifest.coco))
+        logger.info(
+            "Validating dataset release: release={}/{} verify_media={}",
+            name,
+            version,
+            verify_media,
+        )
         await self._validate(manifest, coco, verify_media=verify_media)
         return registration, manifest, coco
 
@@ -578,38 +649,58 @@ class DatasetController:
         verify_media: bool = True,
     ) -> None:
         """Verify snapshot statistics, image membership, crop lineage, and file bytes."""
-        for field, expected in ReleaseMetadata.statistics(coco).items():
-            recorded = getattr(manifest, field)
-            if recorded is not None and recorded != expected:
-                raise ValueError(f"Manifest {field} differs from reviewed COCO")
-        files = {reference.key: reference for reference in manifest.images}
-        if len(files) != len(manifest.images) or set(files) != {
-            image.file_name for image in coco.images
-        }:
-            raise ValueError("Manifest image membership differs from COCO")
-        for reference in files.values():
-            if reference.key != f"png/detection/{reference.sha256}.png":
-                raise ValueError("Manifest image hash differs from its key")
-            if verify_media:
-                await self.read_file(reference)
-        parents = {image.id: image for image in coco.images}
-        annotations = {annotation.id: annotation for annotation in coco.annotations}
-        crop_ids = [crop.annotation_id for crop in manifest.crops]
-        if manifest.crop_recipe is None:
-            if crop_ids:
-                raise ValueError("Crop mappings have no generation recipe")
-        elif len(crop_ids) != len(set(crop_ids)) or set(crop_ids) != set(annotations):
-            raise ValueError("Classifier crop mappings are incomplete or duplicated")
-        for crop in manifest.crops:
-            annotation = annotations[crop.annotation_id]
-            parent = parents[annotation.image_id]
-            if (
-                crop.image_id != parent.id
-                or crop.category_id != annotation.category_id
-                or crop.split != parent.split
-                or crop.pixel_box != pixel_box(annotation.bbox)
-                or crop.file.key != f"png/classification/{crop.file.sha256}.png"
+        with release_stage(
+            manifest.name,
+            manifest.version,
+            "validating-release",
+            images=len(manifest.images),
+            crops=len(manifest.crops),
+        ) as progress:
+            progress.update(current=f"checking manifest verify_media={verify_media}")
+            for field, expected in ReleaseMetadata.statistics(coco).items():
+                recorded = getattr(manifest, field)
+                if recorded is not None and recorded != expected:
+                    raise ValueError(f"Manifest {field} differs from reviewed COCO")
+            files = {reference.key: reference for reference in manifest.images}
+            if len(files) != len(manifest.images) or set(files) != {
+                image.file_name for image in coco.images
+            }:
+                raise ValueError("Manifest image membership differs from COCO")
+            for reference in files.values():
+                progress.update(current=f"verify image key={reference.key}")
+                if reference.key != f"png/detection/{reference.sha256}.png":
+                    raise ValueError("Manifest image hash differs from its key")
+                if verify_media:
+                    await self.read_file(reference)
+                progress.update(images=1)
+            parents = {image.id: image for image in coco.images}
+            annotations = {annotation.id: annotation for annotation in coco.annotations}
+            crop_ids = [crop.annotation_id for crop in manifest.crops]
+            if manifest.crop_recipe is None:
+                if crop_ids:
+                    raise ValueError("Crop mappings have no generation recipe")
+            elif len(crop_ids) != len(set(crop_ids)) or set(crop_ids) != set(
+                annotations
             ):
-                raise ValueError("Crop mapping does not match its reviewed annotation")
-            if verify_media:
-                await self.read_file(crop.file)
+                raise ValueError(
+                    "Classifier crop mappings are incomplete or duplicated"
+                )
+            for crop in manifest.crops:
+                progress.update(
+                    current=f"verify crop image_id={crop.image_id} annotation_id={crop.annotation_id}"
+                )
+                annotation = annotations[crop.annotation_id]
+                parent = parents[annotation.image_id]
+                if (
+                    crop.image_id != parent.id
+                    or crop.category_id != annotation.category_id
+                    or crop.split != parent.split
+                    or crop.pixel_box != pixel_box(annotation.bbox)
+                    or crop.file.key != f"png/classification/{crop.file.sha256}.png"
+                ):
+                    raise ValueError(
+                        "Crop mapping does not match its reviewed annotation"
+                    )
+                if verify_media:
+                    await self.read_file(crop.file)
+                progress.update(crops=1)

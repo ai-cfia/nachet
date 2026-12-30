@@ -14,20 +14,32 @@ spec:
     parameters:
       - name: curation-image
         description: Shared dataset runtime image. Use a digest to pin it.
-        value: ghcr.io/ai-cfia/nachet-dataset-release:main
+        value: ghcr.io/ai-cfia/nachet-dataset-release:0.3.7
       - name: dataset-name
         description: FiftyOne dataset containing the label sets and sample metadata.
       - name: merge-enabled
         value: "false"
+        enum:
+          - "false"
+          - "true"
         description: Set true to merge verified detections. Defaults to false.
       - name: split-enabled
         value: "false"
+        enum:
+          - "false"
+          - "true"
         description: Set true to assign sample splits in one label set. Defaults to false.
       - name: audit-enabled
         value: "false"
+        enum:
+          - "false"
+          - "true"
         description: Set true to audit bounding boxes and report existing split values.
       - name: repair-boxes-enabled
         value: "false"
+        enum:
+          - "false"
+          - "true"
         description: Explicitly repair detections carrying box-issue-tag; can use tags from an earlier audit.
       - name: audit-label-sets
         value: "[]"
@@ -37,6 +49,9 @@ spec:
         description: Optional Detections field whose eligible samples receive a split preflight.
       - name: audit-tag-issues
         value: "false"
+        enum:
+          - "false"
+          - "true"
         description: Apply box-issue-tag during audit. Automatically enabled when repair is also enabled.
       - name: box-issue-tag
         value: bbox-needs-repair

@@ -1,13 +1,41 @@
 """Actionable configuration errors without exposing supplied credentials."""
 
+import json
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from loguru import logger
 
 from dataset_release import cli
 from dataset_release.errors import ConfigurationError
 from dataset_release.settings import Settings
 from dataset_release.storage import BlobStorageAdapter
+
+
+@pytest.mark.parametrize("level", [None, "DEBUG"])
+def test_cli_progress_uses_stderr_and_preserves_json_stdout(monkeypatch, capsys, level):
+    if level is None:
+        monkeypatch.delenv("LOGURU_LEVEL", raising=False)
+    else:
+        monkeypatch.setenv("LOGURU_LEVEL", level)
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *args: None)
+
+    async def command(args):
+        logger.info("release-progress-visible")
+        logger.debug("per-object-debug-hidden")
+        return {"dataset_name": args.name, "dataset_version": args.version}
+
+    monkeypatch.setattr(cli, "run_dataset_release_command", command)
+
+    assert cli.main(["--container", "datasets", "publish", "seeds", "v1"]) == 0
+
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {
+        "dataset_name": "seeds",
+        "dataset_version": "v1",
+    }
+    assert "release-progress-visible" in captured.err
+    assert ("per-object-debug-hidden" in captured.err) == (level == "DEBUG")
 
 
 def test_cli_reports_missing_database_setting(monkeypatch):

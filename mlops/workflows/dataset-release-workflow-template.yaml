@@ -13,7 +13,8 @@ spec:
   arguments:
     parameters:
       - name: image
-        description: Immutable dataset release image reference; do not use the main tag.
+        value: ghcr.io/ai-cfia/nachet-dataset-release:0.3.7
+        description: Dataset release image reference; defaults to the package version.
       - name: dataset-name
         description: Release name; separate from the FiftyOne dataset name.
       - name: dataset-version
@@ -22,7 +23,9 @@ spec:
         description: Existing dataset bucket/container containing prepared PNGs.
       - name: source-mode
         value: fiftyone
-        enum: [fiftyone, publish-only]
+        enum:
+          - fiftyone
+          - publish-only
         description: Prepare from FiftyOne by default, or publish an existing prepared release.
       - name: fiftyone-dataset-name
         value: ""
@@ -38,7 +41,16 @@ spec:
         description: PNG preparation revision; required when exporting from FiftyOne.
       - name: generate-crops
         value: "false"
+        enum:
+          - "false"
+          - "true"
         description: Generate classifier crops; false creates a detector-only release.
+      - name: log-level
+        value: INFO
+        enum:
+          - INFO
+          - DEBUG
+        description: INFO reports stage progress; DEBUG also reports each S3 object transfer.
   securityContext:
     runAsNonRoot: true
     runAsUser: 10001
@@ -53,6 +65,7 @@ spec:
       inputs:
         parameters:
           - name: image
+            default: ghcr.io/ai-cfia/nachet-dataset-release:0.3.7
           - name: dataset-name
           - name: dataset-version
           - name: container
@@ -69,6 +82,8 @@ spec:
             default: ""
           - name: generate-crops
             default: "false"
+          - name: log-level
+            default: INFO
       steps:
         - - name: prepare-release
             template: prepare-release
@@ -93,6 +108,8 @@ spec:
                   value: "{{inputs.parameters.conversion-revision}}"
                 - name: generate-crops
                   value: "{{inputs.parameters.generate-crops}}"
+                - name: log-level
+                  value: "{{inputs.parameters.log-level}}"
         - - name: publish
             template: publish
             arguments:
@@ -105,6 +122,8 @@ spec:
                   value: "{{inputs.parameters.dataset-version}}"
                 - name: container
                   value: "{{inputs.parameters.container}}"
+                - name: log-level
+                  value: "{{inputs.parameters.log-level}}"
         - - name: validate
             template: validate
             arguments:
@@ -119,6 +138,8 @@ spec:
                   value: "{{inputs.parameters.container}}"
                 - name: manifest-sha256
                   value: "{{steps.publish.outputs.parameters.manifest-sha256}}"
+                - name: log-level
+                  value: "{{inputs.parameters.log-level}}"
       outputs:
         parameters:
           - name: manifest-sha256
@@ -141,6 +162,7 @@ spec:
           - name: author
           - name: conversion-revision
           - name: generate-crops
+          - name: log-level
       container:
         image: "{{inputs.parameters.image}}"
         imagePullPolicy: Always
@@ -178,6 +200,8 @@ spec:
                 optional: true
           - name: FIFTYONE_DO_NOT_TRACK
             value: "true"
+          - name: LOGURU_LEVEL
+            value: "{{inputs.parameters.log-level}}"
         resources:
           requests: {cpu: 500m, memory: 2Gi}
           limits: {cpu: "2", memory: 4Gi}
@@ -191,13 +215,14 @@ spec:
             mountPath: /tmp
 
     - name: publish
-      activeDeadlineSeconds: 600
+      activeDeadlineSeconds: 7200
       inputs:
         parameters:
           - name: image
           - name: dataset-name
           - name: dataset-version
           - name: container
+          - name: log-level
       retryStrategy:
         limit: "2"
         retryPolicy: OnFailure
@@ -225,6 +250,9 @@ spec:
         envFrom:
           - secretRef:
               name: nachet-dataset-release
+        env:
+          - name: LOGURU_LEVEL
+            value: "{{inputs.parameters.log-level}}"
         resources:
           requests: {cpu: 250m, memory: 512Mi}
           limits: {cpu: "2", memory: 2Gi}
@@ -238,7 +266,7 @@ spec:
             mountPath: /tmp
 
     - name: validate
-      activeDeadlineSeconds: 600
+      activeDeadlineSeconds: 7200
       inputs:
         parameters:
           - name: image
@@ -246,6 +274,7 @@ spec:
           - name: dataset-version
           - name: container
           - name: manifest-sha256
+          - name: log-level
       container:
         image: "{{inputs.parameters.image}}"
         imagePullPolicy: Always
@@ -261,6 +290,9 @@ spec:
         envFrom:
           - secretRef:
               name: nachet-dataset-release
+        env:
+          - name: LOGURU_LEVEL
+            value: "{{inputs.parameters.log-level}}"
         resources:
           requests: {cpu: 250m, memory: 512Mi}
           limits: {cpu: "2", memory: 2Gi}

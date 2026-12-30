@@ -19,7 +19,7 @@ from nachet_utility.mlflow_run import PARENT_RUN_TAG, TRAINING_WORKFLOW_TAG
 
 WORKFLOWS = Path(__file__).resolve().parents[1]
 KINDS = ("classifier", "detector")
-DEFAULT_IMAGE = "ghcr.io/ai-cfia/nachet-utility:main"
+DEFAULT_IMAGE = "ghcr.io/ai-cfia/nachet-utility:0.2.0"
 PINNED_IMAGE = "registry.test/nachet-utility@sha256:" + "a" * 64
 TRAINING_RUN = "training-x7k2p"
 RELEASE_OPTIONS = "{{=toJson({'enum': jsonpath(inputs.parameters.checkpoints, '$')})}}"
