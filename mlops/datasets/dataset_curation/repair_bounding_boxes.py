@@ -21,6 +21,8 @@ from .audit_dataset import (
 
 logger = logging.getLogger(__name__)
 
+REPAIRED_TAG = "bbox-repaired"
+
 
 def repair_bounding_boxes(
     dataset_name: str,
@@ -33,6 +35,10 @@ def repair_bounding_boxes(
         raise ValueError("Dataset name must not be empty")
     if not issue_tag.strip() or "." in issue_tag or "\x00" in issue_tag:
         raise ValueError("Issue tag must be a nonempty FiftyOne label tag")
+    if issue_tag == REPAIRED_TAG:
+        raise ValueError(
+            f"Issue tag must differ from the repaired tag {REPAIRED_TAG!r}"
+        )
     dataset = fo.load_dataset(dataset_name)
     if dataset.media_type == "group":
         raise ValueError("Bounding-box repair requires a dataset without group slices")
@@ -86,7 +92,12 @@ def repair_bounding_boxes(
         if clipped is not None:
             detection.bounding_box = clipped
             repaired += 1
-        detection.tags = [tag for tag in detection.tags if tag != issue_tag]
+            tags = [tag for tag in detection.tags if tag != issue_tag]
+            if REPAIRED_TAG not in tags:
+                tags.append(REPAIRED_TAG)
+            detection.tags = tags
+        else:
+            detection.tags = [tag for tag in detection.tags if tag != issue_tag]
     for field, values in updates.items():
         for batch in batched(values.items(), 256):
             dataset.set_values(field, dict(batch), key_field="id")

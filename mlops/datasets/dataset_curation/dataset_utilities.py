@@ -9,6 +9,7 @@ import os
 
 from .assign_splits import DEFAULT_PERCENTAGES, DEFAULT_SEED, parse_percentages
 from .audit_dataset import DEFAULT_ISSUE_TAG, parse_label_fields
+from .repair_bounding_boxes import REPAIRED_TAG
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,10 @@ def validate_parameters(
         parse_label_fields(audit_label_sets)
         if not box_issue_tag.strip() or "." in box_issue_tag or "\x00" in box_issue_tag:
             raise ValueError("Box issue tag must be nonempty and name a label tag")
+        if repair_boxes_enabled and box_issue_tag == REPAIRED_TAG:
+            raise ValueError(
+                f"Box issue tag must differ from the repaired tag {REPAIRED_TAG!r}"
+            )
     if audit_enabled:
         if audit_split_label_set and not audit_split_label_set.strip():
             raise ValueError("Audit split label set must not be blank")

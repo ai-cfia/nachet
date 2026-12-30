@@ -123,6 +123,11 @@ def test_audit_and_repair_validate_fields_and_issue_tag(operation):
         validate(**{operation: True}, box_issue_tag=" ")
 
 
+def test_repair_issue_tag_must_differ_from_repaired_tag():
+    with pytest.raises(ValueError, match="must differ from the repaired tag"):
+        validate(repair_boxes_enabled=True, box_issue_tag="bbox-repaired")
+
+
 @pytest.mark.parametrize(
     "parameters",
     [
@@ -423,7 +428,7 @@ def test_gated_repair_corrects_boxes_and_removes_audit_tag(monkeypatch):
     detection = dataset.samples[0].values["boxes_review"].detections[0]
     assert result == {"repaired_boxes": 1}
     assert detection.bounding_box == pytest.approx([0.1, 0.0, 0.2, 0.25])
-    assert detection.tags == ["verified"]
+    assert detection.tags == ["verified", "bbox-repaired"]
     assert len(dataset.writes) == 1
 
 
@@ -456,7 +461,7 @@ def test_repair_only_inspects_custom_tagged_detections_once(monkeypatch):
 
     assert result == {"repaired_boxes": 1}
     assert inspected == [[0.1, -0.05, 0.2, 0.3]]
-    assert target.tags == ["verified"]
+    assert target.tags == ["verified", "bbox-repaired"]
     assert untagged.bounding_box == [2, 0.1, 0.2, 0.2]
     assert untagged.tags == ["verified"]
     assert dataset.writes[0][1]["bad-box"].detections == [target, untagged]

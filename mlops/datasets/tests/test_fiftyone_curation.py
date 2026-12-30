@@ -55,7 +55,7 @@ def test_tagged_repair_preserves_untagged_detections_and_other_fields(
     boxes = after["boxes_review"]["detections"]
     assert len(boxes) == 2
     assert boxes[0]["bounding_box"] == pytest.approx([0.1, 0, 0.2, 0.25])
-    assert boxes[0]["tags"] == ["verified"]
+    assert boxes[0]["tags"] == ["verified", "bbox-repaired"]
     assert boxes[1] == before["boxes_review"]["detections"][1]
     assert after["boxes_other"] == before["boxes_other"]
 

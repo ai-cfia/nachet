@@ -232,7 +232,9 @@ the configured issue tag, checks and calculates clipping once for those boxes,
 then clips safely repairable boxes to `[0, 1]` and removes the issue tag.
 Untagged boxes are neither inspected nor corrected. If any tagged box is
 unrepairable, no coordinates or tags are changed. Tags on already-valid boxes
-are cleared without changing their coordinates.
+are cleared without changing their coordinates. A clipped detection's issue
+tag is replaced with `bbox-repaired`; an already-valid detection's stale issue
+tag is simply removed.
 
 A repair-only run reuses existing audit tags without running audit again:
 
@@ -249,7 +251,8 @@ preflighted before mutation, but batched writes are not a dataset-wide transacti
 
 Repair never changes labels, the `verified` tag, categories, detections, or image
 data. It only clips out-of-bounds normalized coordinates for boxes with positive
-area and removes the configured issue tag from corrected detections. Unsafely
+area, replaces the configured issue tag with `bbox-repaired` on corrected
+detections, and clears stale issue tags from already-valid detections. Unsafely
 malformed labels remain unchanged for human correction.
 
 ### Merge only
