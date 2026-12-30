@@ -275,6 +275,37 @@ def test_fiftyone_export_only_requests_labels_with_absolute_paths(
     assert reviewed.annotations[0].bbox == handoff[0]["annotations"][0]["bbox"]
 
 
+def test_fiftyone_export_preserves_edge_aligned_boxes_through_coco(
+    fiftyone_stub, handoff
+):
+    _, collection = fiftyone_stub
+    coco, _ = handoff
+    bbox = [
+        0.09662954012552898,
+        0.04173690654613354,
+        0.35108997027079264,
+        0.9582630934538665,
+    ]
+    samples = list(collection.iter_samples())
+    samples[0].metadata.width = 1920
+    samples[0].metadata.height = 1080
+    detection = samples[0].get_field("corrected_detections").detections[0]
+    detection.bounding_box = list(bbox)
+    collection.iter_samples.return_value = iter(samples)
+    coco["images"][0].update(width=1920, height=1080)
+    pixel_bbox = [
+        value * dimension
+        for value, dimension in zip(bbox, (1920, 1080, 1920, 1080), strict=True)
+    ]
+    coco["annotations"][0]["bbox"] = pixel_bbox
+
+    reviewed, _ = export_collection(collection, "corrected_detections")
+
+    assert detection.bounding_box == bbox
+    assert reviewed.annotations[0].bbox == pixel_bbox
+    collection.export.assert_called_once()
+
+
 def test_fiftyone_reports_out_of_bounds_detection_before_export(fiftyone_stub):
     _, collection = fiftyone_stub
     samples = list(collection.iter_samples())

@@ -18,6 +18,7 @@ from dataset_curation.assign_splits import (
     parse_percentages,
 )
 from dataset_curation.dataset_utilities import validate_parameters
+from dataset_release.bounding_box import inspect_bounding_box
 
 
 def validate(**overrides):
@@ -431,6 +432,28 @@ def test_gated_repair_corrects_boxes_and_removes_audit_tag(monkeypatch):
     assert detection.bounding_box == pytest.approx([0.1, 0.0, 0.2, 0.25])
     assert detection.tags == ["verified", "bbox-repaired"]
     assert len(dataset.writes) == 1
+
+
+def test_repaired_boundary_box_passes_validation_after_float_storage(monkeypatch):
+    dataset = audit_fake(monkeypatch)
+    detection = dataset.samples[0].values["boxes_review"].detections[0]
+    detection.bounding_box = [
+        0.09662954012552898,
+        0.04173690654613354,
+        0.35108997027079264,
+        1.1,
+    ]
+    audit_dataset.audit_dataset("review", ["boxes_review"], tag_issues=True)
+
+    result = repair_bounding_boxes.repair_bounding_boxes("review", ["boxes_review"])
+
+    assert result == {"repaired_boxes": 1}
+    assert detection.tags == ["verified", "bbox-repaired"]
+    assert inspect_bounding_box(
+        detection.bounding_box, width_limit=1, height_limit=1
+    ).is_valid
+    report = audit_dataset.audit_dataset("review", ["boxes_review"])
+    assert report["invalid_boxes"] == 0
 
 
 def test_repair_only_inspects_custom_tagged_detections_once(monkeypatch):

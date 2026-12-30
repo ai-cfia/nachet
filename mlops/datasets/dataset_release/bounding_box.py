@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from math import isfinite, ulp
 from numbers import Real
 from typing import Any
 
@@ -47,6 +48,19 @@ def _format_decimal(value: Decimal) -> str:
     return str(value)
 
 
+def _exceeds_bound(start: Decimal, extent: Decimal, bound: Decimal) -> bool:
+    edge = start + extent
+    if edge <= bound:
+        return False
+    if start >= bound:
+        return True
+    float_bound = float(bound)
+    if not isfinite(float_bound) or float_bound == 0:
+        return True
+    # Float storage followed by pixel scaling can each introduce round-off.
+    return edge - bound > 2 * Decimal.from_float(ulp(float_bound))
+
+
 def inspect_bounding_box(
     raw_bbox: Any,
     *,
@@ -55,8 +69,10 @@ def inspect_bounding_box(
 ) -> BoundingBoxInspection:
     """Validate XYWH coordinates, optionally against image width and height.
 
-    Coordinates use the same units as the supplied limits. Clipping is offered
-    only when both limits are given and the clipped box retains positive area.
+    Coordinates use the same units as the supplied limits. Right and bottom sums
+    allow two binary64 ULPs at the bound for float storage and scaling round-off.
+    Clipping is offered only when both limits are given and the clipped box
+    retains positive area.
     """
     if (width_limit is None) != (height_limit is None):
         raise ValueError("Both bounding-box limits must be supplied together")
@@ -128,14 +144,14 @@ def inspect_bounding_box(
         height_bound is None or not height_bound.is_finite() or height_bound <= 0
     ):
         raise ValueError("Bounding-box height limit must be a positive finite number")
-    if width_bound is not None and x + width > width_bound:
+    if width_bound is not None and _exceeds_bound(x, width, width_bound):
         violations.append(
             BoxViolation(
                 "right_out_of_bounds",
                 f"x + width={x + width} > image.width={width_bound}",
             )
         )
-    if height_bound is not None and y + height > height_bound:
+    if height_bound is not None and _exceeds_bound(y, height, height_bound):
         violations.append(
             BoxViolation(
                 "bottom_out_of_bounds",
