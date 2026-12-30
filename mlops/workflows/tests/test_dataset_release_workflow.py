@@ -163,7 +163,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 self.assertEqual(defaults["evaluation-sets"], "[]")
                 self.assertEqual(
                     defaults["dataset-image"],
-                    "ghcr.io/ai-cfia/nachet-dataset-release:0.3.9",
+                    "ghcr.io/ai-cfia/nachet-dataset-release:0.3.10",
                 )
                 args = preflight["args"]
                 self.assertEqual(
@@ -307,7 +307,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(
             [step["name"] for step in steps],
             [
-                "verify-s3-payload-hash",
+                "preflight-s3-payload-hash",
                 "prepare-release",
                 "publish",
                 "validate",
@@ -332,12 +332,15 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
         # Values are shell arguments, never interpolated into the shell program.
         publish = templates["publish"]["container"]
         self.assertNotIn("{{", publish["args"][0])
-        mismatch = templates["verify-s3-payload-hash"]["container"]
-        self.assertIn("before-send.s3.PutObject", mismatch["args"][0])
-        self.assertIn("XAmzContentSHA256Mismatch", mismatch["args"][0])
-        self.assertIn("mismatch was accepted", mismatch["args"][0])
-        self.assertIn("finally:", mismatch["args"][0])
-        self.assertNotIn("{{", mismatch["args"][0])
+        preflight = templates["preflight-s3-payload-hash"]["container"]
+        self.assertEqual(
+            preflight["command"],
+            ["python", "-I", "-m", "dataset_release.s3_preflight"],
+        )
+        self.assertEqual(
+            preflight["args"],
+            ["--container", "{{inputs.parameters.container}}"],
+        )
 
     def test_named_fiftyone_export_is_validated_and_keeps_publish_only_defaults(self):
         parameters = {
@@ -345,7 +348,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
             for item in self.release["arguments"]["parameters"]
         }
         self.assertEqual(
-            parameters["image"], "ghcr.io/ai-cfia/nachet-dataset-release:0.3.9"
+            parameters["image"], "ghcr.io/ai-cfia/nachet-dataset-release:0.3.10"
         )
         self.assertEqual(parameters["fiftyone-dataset-name"], "")
         self.assertEqual(parameters["label-set-name"], "")
@@ -377,7 +380,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
 
         templates = {item["name"]: item for item in self.release["templates"]}
         for template_name in (
-            "verify-s3-payload-hash",
+            "preflight-s3-payload-hash",
             "prepare-release",
             "publish",
             "validate",
@@ -391,7 +394,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
         }
         self.assertEqual(
             release_parameters["image"]["default"],
-            "ghcr.io/ai-cfia/nachet-dataset-release:0.3.9",
+            "ghcr.io/ai-cfia/nachet-dataset-release:0.3.10",
         )
         for name in (
             "fiftyone-dataset-name",

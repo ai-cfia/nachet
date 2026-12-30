@@ -13,7 +13,7 @@ spec:
   arguments:
     parameters:
       - name: image
-        value: ghcr.io/ai-cfia/nachet-dataset-release:0.3.9
+        value: ghcr.io/ai-cfia/nachet-dataset-release:0.3.10
         description: Dataset release image reference; defaults to the package version.
       - name: dataset-name
         description: Release name; separate from the FiftyOne dataset name.
@@ -65,7 +65,7 @@ spec:
       inputs:
         parameters:
           - name: image
-            default: ghcr.io/ai-cfia/nachet-dataset-release:0.3.9
+            default: ghcr.io/ai-cfia/nachet-dataset-release:0.3.10
           - name: dataset-name
           - name: dataset-version
           - name: container
@@ -85,8 +85,8 @@ spec:
           - name: log-level
             default: INFO
       steps:
-        - - name: verify-s3-payload-hash
-            template: verify-s3-payload-hash
+        - - name: preflight-s3-payload-hash
+            template: preflight-s3-payload-hash
             arguments:
               parameters:
                 - name: image
@@ -159,7 +159,7 @@ spec:
             valueFrom:
               parameter: "{{steps.publish.outputs.parameters.dataset-reference}}"
 
-    - name: verify-s3-payload-hash
+    - name: preflight-s3-payload-hash
       activeDeadlineSeconds: 300
       inputs:
         parameters:
@@ -169,50 +169,9 @@ spec:
       container:
         image: "{{inputs.parameters.image}}"
         imagePullPolicy: Always
-        command: [python, -I, -c]
+        command: [python, -I, -m, dataset_release.s3_preflight]
         args:
-          - |
-            import sys
-            from io import BytesIO
-            from uuid import uuid4
-
-            from botocore.exceptions import ClientError
-
-            from dataset_release.providers.s3 import create_s3_client
-            from dataset_release.storage import s3_configuration
-
-            bucket = sys.argv[1]
-            prefix = f"workflow-payload-sha256-check/{uuid4().hex}"
-            keys = (f"{prefix}/ok.bin", f"{prefix}/bad.bin")
-            client = create_s3_client(s3_configuration())
-
-            def tamper(request, **kwargs):
-                request.body = BytesIO(
-                    b"X" * int(request.headers["Content-Length"])
-                )
-
-            try:
-                client.put_object(Bucket=bucket, Key=keys[0], Body=b"payload")
-                client.meta.events.register("before-send.s3.PutObject", tamper)
-                try:
-                    client.put_object(
-                        Bucket=bucket, Key=keys[1], Body=b"payload"
-                    )
-                except ClientError as error:
-                    code = error.response.get("Error", {}).get("Code")
-                    if code != "XAmzContentSHA256Mismatch":
-                        raise
-                    print(f"payload SHA-256 mismatch rejected: {code}")
-                else:
-                    raise RuntimeError(
-                        "payload SHA-256 mismatch was accepted by Ceph or its proxy"
-                    )
-            finally:
-                client.meta.events.unregister(
-                    "before-send.s3.PutObject", tamper
-                )
-                for key in keys:
-                    client.delete_object(Bucket=bucket, Key=key)
+          - --container
           - "{{inputs.parameters.container}}"
         envFrom:
           - secretRef:
