@@ -1502,7 +1502,7 @@ dev = [
 
 [[package]]
 name = "nachet-dataset-release"
-version = "0.3.9"
+version = "0.3.10"
 source = { directory = "../../datasets" }
 dependencies = [
     { name = "aiosqlite" },

@@ -618,8 +618,11 @@ compatibility, live PostgreSQL deployment, GPU training quality or throughput.
 ## Argo release workflow
 
 `../workflows/dataset-release-workflow-template.yaml` defines
-`nachet-dataset-release`. Its default `source-mode=fiftyone` runs one
-`prepare-release` pod, followed by the existing publish and validate pods.
+`nachet-dataset-release`. It starts with an S3 payload-hash preflight that
+confirms the endpoint rejects a body that does not match its signed
+`x-amz-content-sha256`; a release stops before preparation if the endpoint or
+proxy does not enforce the header. Its default `source-mode=fiftyone` then runs
+one `prepare-release` pod, followed by the existing publish and validate pods.
 Supply `fiftyone-dataset-name`, `label-set-name`, `author`, and
 `conversion-revision`. The
 preparation operation validates the complete request, exports only `verified`
