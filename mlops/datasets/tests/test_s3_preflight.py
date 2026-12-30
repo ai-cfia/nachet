@@ -36,7 +36,9 @@ def test_preflight_requires_literal_payload_hash_rejection(monkeypatch):
     }
     uploads = client.put_object.call_args_list
     assert len(uploads) == 2
-    assert all(item.kwargs["Key"].startswith("png/classification/") for item in uploads)
+    assert all(
+        item.kwargs["Key"].startswith("smoke/payload-sha256/") for item in uploads
+    )
     assert client.meta.events.register.call_args == call(
         "before-send.s3.PutObject", _tamper_request_body
     )

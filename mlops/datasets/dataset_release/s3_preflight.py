@@ -43,9 +43,8 @@ def verify_payload_hash_support(bucket: str, client: Any | None = None) -> dict:
         f"nachet-payload-sha256-check-{run_id}-ok".encode(),
         f"nachet-payload-sha256-check-{run_id}-bad".encode(),
     )
-    keys = tuple(
-        f"png/classification/{sha256(body).hexdigest()}.png" for body in bodies
-    )
+    prefix = f"smoke/payload-sha256/{run_id}"
+    keys = tuple(f"{prefix}/{sha256(body).hexdigest()}.bin" for body in bodies)
     owned_client = client is None
     if owned_client:
         client = create_s3_client(s3_configuration())
