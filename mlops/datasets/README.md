@@ -222,6 +222,11 @@ malformed, non-finite, zero-area, or negative-area boxes require manual review.
 Audit, repair, FiftyOne export, label merging, and pixel-space COCO validation
 use the same bounding-box rule engine; release export still rejects rather than
 silently clipping invalid labels.
+Right and bottom boundary sums allow at most two binary64 floating-point steps
+(ULPs) at the image limit to account for float storage and normalized-to-pixel
+round-off. This is about `4.44e-16` in normalized coordinates and `4.55e-13`
+pixels at a height of 1080. Larger overruns, negative starts, and non-positive
+dimensions remain invalid. Accepted round-off never changes stored coordinates.
 The audit also reports every existing split value. During split assignment, the
 workflow logs the preexisting values among eligible samples before overwriting
 them.
@@ -380,7 +385,8 @@ Invalid bounding boxes still block preparation; they are never clipped or droppe
 The error reports the annotation ID, COCO image ID and blob filename, image
 dimensions, pixel-space `[x, y, width, height]` box, any FiftyOne sample IDs in
 the image provenance, and each failed bounds check. Boundary sums retain full
-floating-point precision so small overruns are visible.
+decimal precision in diagnostics; overruns beyond the two-ULP round-off allowance
+still fail preparation.
 Other COCO contract errors identify duplicate IDs or category names, conflicting
 image splits, missing annotation references, and invalid image hashes or object
 keys with their relevant IDs and values. Field validation errors also include

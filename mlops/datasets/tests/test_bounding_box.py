@@ -1,4 +1,5 @@
 from decimal import Decimal
+from math import ulp
 
 import pytest
 
@@ -39,6 +40,44 @@ def test_valid_box_passes_with_or_without_image_bounds():
     assert bounded.clipped_bbox is None
 
 
+@pytest.mark.parametrize("limit", [1, 1080, 1920, 3840])
+@pytest.mark.parametrize("axis", [0, 1])
+@pytest.mark.parametrize(
+    ("start", "extent"),
+    [
+        (0.04173690654613354, 0.9582630934538665),
+        (0.6405234909590108, 0.3594765090409892),
+    ],
+)
+def test_boundary_roundoff_passes_at_normalized_and_pixel_scales(
+    limit, axis, start, extent
+):
+    bbox = [0, 0, limit, limit]
+    bbox[axis] = start * limit
+    bbox[axis + 2] = extent * limit
+
+    result = inspect_bounding_box(bbox, width_limit=limit, height_limit=limit)
+
+    assert result.is_valid
+    assert result.raw_bbox == bbox
+    assert result.clipped_bbox is None
+
+
+@pytest.mark.parametrize("steps", [1, 2, 3])
+def test_boundary_roundoff_allowance_is_limited_to_two_ulps(steps):
+    extent = 0.5 + steps * ulp(1.0)
+    result = inspect_bounding_box(
+        [0.5, 0.5, extent, extent], width_limit=1, height_limit=1
+    )
+
+    assert result.is_valid == (steps <= 2)
+    if steps > 2:
+        assert [violation.code for violation in result.violations] == [
+            "right_out_of_bounds",
+            "bottom_out_of_bounds",
+        ]
+
+
 @pytest.mark.parametrize(
     ("bbox", "codes"),
     [
@@ -46,6 +85,8 @@ def test_valid_box_passes_with_or_without_image_bounds():
         ([0.1, -0.2, 0.3, 0.4], ["negative_y"]),
         ([0.8, 0.7, 0.4, 0.5], ["right_out_of_bounds", "bottom_out_of_bounds"]),
         ([2, 0.2, 0.4, 0.3], ["right_out_of_bounds", "empty_after_clipping"]),
+        ([1, 0.2, 1e-17, 0.3], ["right_out_of_bounds", "empty_after_clipping"]),
+        ([0.2, 1, 0.3, 1e-17], ["bottom_out_of_bounds", "empty_after_clipping"]),
     ],
 )
 def test_bounded_inspection_reports_bounds_and_only_safe_clips(bbox, codes):
