@@ -191,7 +191,7 @@ spec:
             mountPath: /tmp
 
     - name: publish
-      activeDeadlineSeconds: 600
+      activeDeadlineSeconds: 7200
       inputs:
         parameters:
           - name: image
@@ -238,7 +238,7 @@ spec:
             mountPath: /tmp
 
     - name: validate
-      activeDeadlineSeconds: 600
+      activeDeadlineSeconds: 7200
       inputs:
         parameters:
           - name: image

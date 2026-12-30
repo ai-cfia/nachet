@@ -6,9 +6,11 @@ import argparse
 import asyncio
 import json
 import os
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from loguru import logger
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from .contract import ConversionRecipe, ImageMembership, ReleaseDefinition, Source
@@ -267,6 +269,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     from dotenv import load_dotenv
 
     load_dotenv(os.environ.get("DATASET_ENV_FILE", ".env"))
+    logger.remove()
+    logger.add(
+        lambda message: sys.stderr.write(message),
+        level=os.environ.get("LOGURU_LEVEL", "INFO"),
+    )
     try:
         result = asyncio.run(run_dataset_release_command(args))
     except (ConfigurationError, ReleaseConflict, ReleaseNotReady) as error:

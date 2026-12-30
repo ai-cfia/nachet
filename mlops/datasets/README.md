@@ -667,6 +667,24 @@ for the intended code. Do not use the floating `main` tag. The shared
 runtime includes FiftyOne for curation but not Hugging Face Datasets or test
 dependencies.
 
+Publication and validation each have a 120-minute Argo execution deadline;
+FiftyOne preparation retains its 30-minute deadline. A pod that exceeds its
+deadline is terminated, even if it is still processing images.
+
+Release commands log stage starts, completions, and a heartbeat every 30 seconds,
+including during blocked storage or database calls. Media preparation and
+validation report completed/total images and crops, stage elapsed seconds,
+combined image/crop throughput, an approximate ETA (unknown until the first item
+completes), and the current image, annotation, or object key. Python exceptions produce a
+failure report with the stage, last operation, and exception type without logging
+exception text or credentials. If the pod is terminated externally, its last
+heartbeat identifies the work in flight.
+ETA is an estimate based on completed items, not a workflow timeout.
+
+The CLI sends progress to stderr and keeps stdout as JSON for Argo's published
+dataset reference. The default log level is INFO; routine S3 object transfers
+are DEBUG. Set `LOGURU_LEVEL=DEBUG` when per-object transfer details are needed.
+
 Provision the existing bucket and standalone registry using the migration runbook
 above. Provide a Kubernetes Secret named `nachet-dataset-release` containing:
 

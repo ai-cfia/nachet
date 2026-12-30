@@ -14,6 +14,13 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
             (WORKFLOWS / "dataset-release-workflow-template.yaml").read_text(),
         )["spec"]
 
+    def test_publish_and_validation_have_two_hour_execution_budgets(self):
+        templates = {item["name"]: item for item in self.release["templates"]}
+        for name in ("publish", "validate"):
+            with self.subTest(stage=name):
+                self.assertEqual(templates[name]["activeDeadlineSeconds"], 120 * 60)
+        self.assertEqual(templates["prepare-release"]["activeDeadlineSeconds"], 1800)
+
     def test_training_release_preflight_precedes_gpu_and_checks_the_same_input(self):
         identity = ("dataset-name", "dataset-version", "expected-manifest-sha256")
         utilities = yaml.safe_load(

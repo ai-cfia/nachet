@@ -174,7 +174,12 @@ class DatasetBlobOperations(BlobOperations):
             put_params["ContentDisposition"] = kwargs.get("content_disposition")
 
         # Upload blob
-        logger.info("Uploading blob to S3", container=container, blob=name)
+        logger.debug(
+            "Uploading blob to S3: container={} blob={} bytes={}",
+            container,
+            name,
+            len(data),
+        )
         try:
             response = self._client.put_object(**put_params)
         except ClientError as error:
@@ -214,7 +219,9 @@ class DatasetBlobOperations(BlobOperations):
             content_md5=content_md5,
         )
 
-        logger.info("Blob uploaded successfully", container=container, blob=name)
+        logger.debug(
+            "Blob uploaded successfully: container={} blob={}", container, name
+        )
         return upload_result.model_dump()
 
     @ErrorHandler.handle_service_errors("download blob")
@@ -260,7 +267,7 @@ class DatasetBlobOperations(BlobOperations):
                 get_params["Range"] = f"bytes={start}-"
 
         # Download blob
-        logger.info("Downloading blob from S3", container=container, blob=name)
+        logger.debug("Downloading blob from S3: container={} blob={}", container, name)
         try:
             response = self._client.get_object(**get_params)  # type: ignore[arg-type]
         except ClientError as error:
@@ -279,11 +286,11 @@ class DatasetBlobOperations(BlobOperations):
         with closing(response["Body"]) as stream:
             blob_data = stream.read()
 
-        logger.info(
-            "Blob downloaded successfully",
-            container=container,
-            blob=name,
-            size=len(blob_data),
+        logger.debug(
+            "Blob downloaded successfully: container={} blob={} bytes={}",
+            container,
+            name,
+            len(blob_data),
         )
         return blob_data
 
