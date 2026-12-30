@@ -525,6 +525,10 @@ Missing/corrupted PNGs or altered published records fail validation.
 
 Crop writes use atomic non-overwriting storage operations. S3 requires support
 for `If-None-Match: *`; conditional conflicts can be retried without overwriting.
+S3 uploads send the literal payload SHA-256 (`x-amz-content-sha256`) instead of
+boto3's default unsigned trailer, so Ceph RGW can reject a body that does not match
+the signed hash. Proxies in front of the endpoint must preserve it. Publication
+still reads each crop back after uploading it.
 Grant trainers read access to the registry and dataset objects; restrict writes
 to publishers. Database backups are now essential for new release metadata,
 membership and labels, while blob retention protects PNG bytes and legacy

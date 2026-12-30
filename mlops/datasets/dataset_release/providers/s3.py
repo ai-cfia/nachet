@@ -50,11 +50,14 @@ def create_s3_client(config: dict[str, Any]):
         connect_timeout = config.get("s3_connect_timeout", 5)
         read_timeout = config.get("s3_read_timeout", 10)
 
-        # Create boto3 config with timeout settings
+        # Send the literal payload SHA-256 so Ceph rejects bytes that do not match.
+        # boto3 defaults to an unsigned streaming trailer over HTTPS, which does not.
         boto_config = Config(
             connect_timeout=connect_timeout,
             read_timeout=read_timeout,
             retries={"max_attempts": 2, "mode": "standard"},
+            s3={"payload_signing_enabled": True},
+            request_checksum_calculation="when_required",
         )
 
         # Build client parameters

@@ -1,6 +1,7 @@
 """Behavior at the copied app.blob provider boundary."""
 
 import asyncio
+from hashlib import sha256
 from threading import Event, get_ident
 from unittest.mock import Mock
 
@@ -15,9 +16,11 @@ from blob.exceptions import (
 from blob.exceptions import (
     PermissionError as BlobPermissionError,
 )
+from botocore.awsrequest import AWSResponse
 from botocore.exceptions import ClientError
 
 from dataset_release.providers import create_dataset_blob_storage_client
+from dataset_release.providers.s3 import create_s3_client
 from dataset_release.storage import BlobStorageAdapter
 
 
@@ -40,6 +43,33 @@ async def test_copied_provider_conflicts_missing_objects_and_cleanup(blob_provid
         assert blob.upload_blob.call_args_list[0].kwargs["overwrite"] is False
     storage.close()
     blob_provider.client.close.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "endpoint", ["https://ceph.example.test", "http://ceph.example.test"]
+)
+def test_s3_upload_sends_literal_payload_sha256(endpoint):
+    sent = []
+
+    def capture(request, **kwargs):
+        sent.append({key.lower(): value for key, value in request.headers.items()})
+        raw = Mock(stream=lambda *args, **kwargs: iter([b""]))
+        return AWSResponse(request.url, 200, {"ETag": '"etag"'}, raw)
+
+    client = create_s3_client(
+        {
+            "s3_endpoint_url": endpoint,
+            "s3_access_key": "test-key",
+            "s3_secret_key": "test-secret",
+            "s3_use_ssl": endpoint.startswith("https://"),
+        }
+    )
+    client.meta.events.register("before-send.s3.PutObject", capture)
+    client.put_object(Bucket="datasets", Key="crop.png", Body=b"png-bytes")
+    headers = sent[0]
+    assert headers["x-amz-content-sha256"] == sha256(b"png-bytes").hexdigest().encode()
+    assert "x-amz-trailer" not in headers
+    assert "x-amz-sdk-checksum-algorithm" not in headers
 
 
 @pytest.mark.asyncio
