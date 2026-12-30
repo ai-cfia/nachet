@@ -11,7 +11,7 @@ from loguru import logger
 from PIL import Image
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from dataset_release.contract import ReleaseSpec, sha256
+from dataset_release.contract import ReleaseDefinition, ReleaseSpec, sha256
 from dataset_release.registry import Base
 from dataset_release.release import DatasetController
 
@@ -185,6 +185,65 @@ async def test_progress_heartbeat_runs_even_when_the_event_loop_is_blocked(
 
 
 @pytest.mark.asyncio
+async def test_preparation_exports_sample_level_progress(
+    publication, release_logs, monkeypatch
+):
+    controller, spec = publication
+
+    async def export(*args, progress, **kwargs):
+        progress(3, 1, "scan sample_id=sample-2")
+        return spec.coco, []
+
+    monkeypatch.setattr(
+        "dataset_release.fiftyone_export.export_fiftyone_collection", export
+    )
+    monkeypatch.setattr(
+        controller.catalog,
+        "_ensure_draft",
+        AsyncMock(),
+    )
+    monkeypatch.setattr(
+        controller.catalog,
+        "prepare",
+        AsyncMock(),
+    )
+    monkeypatch.setattr(
+        controller.catalog,
+        "spec",
+        AsyncMock(return_value=spec),
+    )
+    metadata = ReleaseDefinition.model_validate(spec.model_dump(exclude={"coco"}))
+
+    result = await controller.prepare_fiftyone_release(
+        metadata, dataset_name="review", label_field="boxes_ground_truth"
+    )
+
+    assert result == spec
+    assert any(
+        "stage=exporting-fiftyone" in record["message"]
+        and "samples=1/3" in record["message"]
+        and "current=scan sample_id=sample-2" in record["message"]
+        for record in release_logs
+    )
+    save_messages = [
+        record["message"]
+        for record in release_logs
+        if "stage=saving-reviewed-labels" in record["message"]
+    ]
+    assert save_messages
+    assert all("images=0/0" not in message for message in save_messages)
+    assert any(
+        "started" in message and "save images=1 annotations=1" in message
+        for message in save_messages
+    )
+    assert any(
+        "completed" in message
+        and "saved reviewed labels images=1 annotations=1" in message
+        for message in save_messages
+    )
+
+
+@pytest.mark.asyncio
 async def test_verification_failure_reports_which_file_failed(
     publication, release_logs, monkeypatch
 ):
@@ -225,3 +284,50 @@ def test_progress_reports_measured_throughput_and_remaining_time(
         "images=1/2 crops=3/6 elapsed_s=10.0 rate_items_s=0.40 eta_s=10.0 "
         "current=crop image_id=2 annotation_id=4"
     )
+
+
+def test_single_operation_progress_has_no_fake_item_metrics(release_logs, monkeypatch):
+    from dataset_release import progress
+
+    monkeypatch.setattr(progress, "monotonic", lambda: 102)
+    report = progress.ReleaseProgress(
+        "seeds",
+        "v1",
+        "building-manifest",
+        started=100,
+        current="derive manifest images=10 crops=25",
+    )
+
+    report.report("progress")
+
+    assert release_logs[-1]["message"] == (
+        "Dataset release progress: release=seeds/v1 stage=building-manifest "
+        "elapsed_s=2.0 current=derive manifest images=10 crops=25"
+    )
+
+
+@pytest.mark.asyncio
+async def test_every_publication_stage_has_semantically_correct_progress(
+    publication, release_logs
+):
+    controller, spec = publication
+    await controller.publish_release(spec)
+
+    messages = [record["message"] for record in release_logs]
+    expected_operations = {
+        "validating-specification": "validate images=1 annotations=1",
+        "claiming-release": "registry lock",
+        "loading-claimed-specification": "reload claimed",
+        "recording-outputs": "record image sizes=1 and crop references=1",
+        "building-manifest": "derive manifest from images=1 crops=1",
+        "storing-manifest": "store key=releases/progress-test/v1/release.json",
+        "marking-ready": "status=ready",
+    }
+    for stage, operation in expected_operations.items():
+        stage_messages = [
+            message for message in messages if f"stage={stage}" in message
+        ]
+        assert stage_messages, stage
+        assert all(operation in message for message in stage_messages)
+        assert all("images=0/0" not in message for message in stage_messages)
+        assert all("rate_items_s=" not in message for message in stage_messages)

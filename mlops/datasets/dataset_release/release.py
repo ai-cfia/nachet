@@ -142,19 +142,46 @@ class DatasetController:
         from . import fiftyone_export
 
         with release_stage(
-            metadata.name, metadata.version, "exporting-fiftyone"
+            metadata.name,
+            metadata.version,
+            "exporting-fiftyone",
+            current=f"load dataset={dataset_name!r} field={label_field!r}",
         ) as progress:
-            progress.update(current=f"dataset={dataset_name!r} field={label_field!r}")
             coco, members = await fiftyone_export.export_fiftyone_collection(
                 dataset_name,
                 label_field,
                 label_tag="verified",
                 sha256_field="image_sha256",
+                progress=lambda total, completed, current: progress.set_sample_counts(
+                    total_samples=total,
+                    samples=completed,
+                    current=current,
+                ),
             )
-        with release_stage(metadata.name, metadata.version, "saving-reviewed-labels"):
+        with release_stage(
+            metadata.name,
+            metadata.version,
+            "saving-reviewed-labels",
+            current=(
+                f"ensure draft and save images={len(coco.images)} "
+                f"annotations={len(coco.annotations)}"
+            ),
+        ) as progress:
             await self.catalog._ensure_draft(metadata)
             await self.catalog.prepare(metadata.name, metadata.version, coco, members)
-        return await self.catalog.spec(metadata.name, metadata.version)
+            progress.update(
+                current=(
+                    f"saved reviewed labels images={len(coco.images)} "
+                    f"annotations={len(coco.annotations)}"
+                )
+            )
+        with release_stage(
+            metadata.name,
+            metadata.version,
+            "reloading-prepared-release",
+            current="read prepared release from registry",
+        ):
+            return await self.catalog.spec(metadata.name, metadata.version)
 
     async def prepare_coco(self, name: str, version: str, coco: dict) -> ReleaseSpec:
         """Join offline labels to membership entities, then store reviewed labels."""
@@ -366,9 +393,22 @@ class DatasetController:
         if isinstance(spec, str):
             if version is None:
                 raise ValueError("Publishing by name requires a version")
-            with release_stage(spec, version, "loading-specification"):
+            with release_stage(
+                spec,
+                version,
+                "loading-specification",
+                current="read prepared release from registry",
+            ):
                 spec = await self.catalog.spec(spec, version)
-        with release_stage(spec.name, spec.version, "validating-specification"):
+        with release_stage(
+            spec.name,
+            spec.version,
+            "validating-specification",
+            current=(
+                f"validate images={len(spec.coco.images)} "
+                f"annotations={len(spec.coco.annotations)}"
+            ),
+        ):
             # Re-validate at the boundary in case nested mutable lists were edited.
             spec = ReleaseSpec.model_validate(spec.model_dump(mode="json"))
             recipe = crop_recipe() if spec.generate_crops else None
@@ -383,7 +423,12 @@ class DatasetController:
             len(spec.coco.annotations),
             spec.generate_crops,
         )
-        with release_stage(spec.name, spec.version, "claiming-release"):
+        with release_stage(
+            spec.name,
+            spec.version,
+            "claiming-release",
+            current="acquire registry lock and claim staging release",
+        ):
             registration = await self._claim(spec, request_hash, recipe)
         if registration.status == "ready":
             logger.info(
@@ -399,22 +444,45 @@ class DatasetController:
         if registration.database_backed:
             # Read the claimed entities rather than trusting the caller's copy.
             with release_stage(
-                spec.name, spec.version, "loading-claimed-specification"
+                spec.name,
+                spec.version,
+                "loading-claimed-specification",
+                current="reload claimed database-backed specification",
             ):
                 spec = await self.catalog.spec(spec.name, spec.version)
 
         images, crops = await self._prepare_media(spec)
         if registration.database_backed:
-            with release_stage(spec.name, spec.version, "recording-outputs"):
+            with release_stage(
+                spec.name,
+                spec.version,
+                "recording-outputs",
+                current=(
+                    f"record image sizes={len(images)} and crop references={len(crops)}"
+                ),
+            ):
                 await self.catalog.record_outputs(registration.id, images, crops)
-            with release_stage(spec.name, spec.version, "building-manifest"):
+            with release_stage(
+                spec.name,
+                spec.version,
+                "building-manifest",
+                current=f"derive manifest from images={len(images)} crops={len(crops)}",
+            ):
                 manifest = await self.catalog.manifest(registration, spec)
         else:
-            coco = await self._put_unchanged(
-                f"releases/{spec.name}/{spec.version}/coco.json",
-                canonical_json(spec.coco.model_dump(mode="json")),
-                "application/json",
-            )
+            key = f"releases/{spec.name}/{spec.version}/coco.json"
+            coco_bytes = canonical_json(spec.coco.model_dump(mode="json"))
+            with release_stage(
+                spec.name,
+                spec.version,
+                "storing-coco",
+                current=f"store key={key} bytes={len(coco_bytes)}",
+            ):
+                coco = await self._put_unchanged(
+                    key,
+                    coco_bytes,
+                    "application/json",
+                )
             manifest = ReleaseManifest(
                 **registration.metadata().model_dump(),
                 release_id=registration.id,
@@ -429,12 +497,25 @@ class DatasetController:
                 images=sorted(images.values(), key=lambda item: item.key),
                 crops=crops,
             )
-        with release_stage(spec.name, spec.version, "storing-manifest"):
+        with release_stage(
+            spec.name,
+            spec.version,
+            "storing-manifest",
+            current=(
+                f"store key={registration.manifest_key} "
+                f"images={len(manifest.images)} crops={len(manifest.crops)}"
+            ),
+        ):
             manifest_sha256 = await self._store_manifest(registration, manifest)
 
         # Make the version selectable only after its complete snapshot is verified.
         await self._validate(manifest, spec.coco)
-        with release_stage(spec.name, spec.version, "marking-ready"):
+        with release_stage(
+            spec.name,
+            spec.version,
+            "marking-ready",
+            current=f"commit manifest_sha256={manifest_sha256} status=ready",
+        ):
             result = await self._mark_ready(registration, request_hash, manifest_sha256)
         logger.info(
             "Dataset release ready: release={}/{} images={} crops={} elapsed_s={:.1f}",
@@ -482,6 +563,10 @@ class DatasetController:
             "preparing-media",
             images=len(spec.coco.images),
             crops=len(spec.coco.annotations) if spec.generate_crops else 0,
+            current=(
+                f"verify images={len(spec.coco.images)} "
+                f"and generate crops={spec.generate_crops}"
+            ),
         ) as progress:
             for image in spec.coco.images:
                 progress.update(
@@ -594,7 +679,12 @@ class DatasetController:
         ReleaseNotReady; conflicting identities or checksums raise ReleaseConflict.
         Set verify_media=False for readers that verify each media object on access.
         """
-        with release_stage(name, version, "loading-manifest"):
+        with release_stage(
+            name,
+            version,
+            "loading-manifest",
+            current="read release registration",
+        ) as progress:
             registration = await self.get_release_registration(name, version)
             if registration.status != "ready" or registration.manifest_sha256 is None:
                 raise ReleaseNotReady(f"Release is incomplete: {name}/{version}")
@@ -606,13 +696,16 @@ class DatasetController:
                     "Pinned release differs from the selected version"
                 )
             if registration.database_backed:
+                progress.update(current="rebuild database-backed manifest")
                 spec = await self.catalog.spec(name, version)
                 manifest = await self.catalog.manifest(registration, spec)
                 data = manifest.document()
             else:
+                progress.update(current=f"download key={registration.manifest_key}")
                 data = await self.storage.download_blob(
                     self.container, registration.manifest_key
                 )
+            progress.update(current="verify manifest identity and checksum")
             if sha256(data) != registration.manifest_sha256:
                 raise ReleaseConflict("Published release manifest checksum mismatch")
             manifest = ReleaseManifest.model_validate_json(data)
@@ -631,6 +724,7 @@ class DatasetController:
                 raise ReleaseConflict(
                     "Manifest identity does not match its registration"
                 )
+            progress.update(current=f"read and validate COCO key={manifest.coco.key}")
             coco = ReviewedCoco.model_validate_json(await self.read_file(manifest.coco))
         logger.info(
             "Validating dataset release: release={}/{} verify_media={}",
@@ -655,8 +749,8 @@ class DatasetController:
             "validating-release",
             images=len(manifest.images),
             crops=len(manifest.crops),
+            current=f"check manifest with verify_media={verify_media}",
         ) as progress:
-            progress.update(current=f"checking manifest verify_media={verify_media}")
             for field, expected in ReleaseMetadata.statistics(coco).items():
                 recorded = getattr(manifest, field)
                 if recorded is not None and recorded != expected:
