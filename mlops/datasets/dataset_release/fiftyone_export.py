@@ -17,6 +17,7 @@ from typing import Any
 import fiftyone as fo
 from loguru import logger
 
+from .bounding_box import inspect_bounding_box
 from .contract import (
     ImageMembership,
     ReleaseSpec,
@@ -95,6 +96,48 @@ def sample_field(sample: Any, field: str) -> Any:
         return sample.get_field(field)
     except (AttributeError, KeyError):
         return None
+
+
+def validate_fiftyone_detection(
+    sample: Any,
+    label_field: str,
+    detection: Any,
+    width: int,
+    height: int,
+) -> None:
+    """Give operators actionable coordinates before FiftyOne exports to COCO."""
+    raw_bbox = getattr(detection, "bounding_box", None)
+    detection_id = getattr(detection, "id", None)
+    label = getattr(detection, "label", None)
+    context = (
+        f"FiftyOne sample {sample.id}, label_field={label_field!r}, "
+        f"detection {detection_id!s}, label={label!r}"
+    )
+    inspection = inspect_bounding_box(raw_bbox, width_limit=1, height_limit=1)
+    if inspection.is_valid:
+        return
+    coordinates = inspection.coordinates
+    pixel_box = (
+        [
+            float(coordinates[0] * width),
+            float(coordinates[1] * height),
+            float(coordinates[2] * width),
+            float(coordinates[3] * height),
+        ]
+        if coordinates is not None and all(value.is_finite() for value in coordinates)
+        else None
+    )
+    clipped = (
+        [float(value) for value in inspection.clipped_bbox]
+        if inspection.clipped_bbox is not None
+        else None
+    )
+    reasons = "; ".join(violation.message for violation in inspection.violations)
+    raise ValueError(
+        f"{context}: invalid normalized_bbox={inspection.raw_bbox!r}, "
+        f"pixel_bbox={pixel_box!r}, image_size=({width}, {height}), "
+        f"suggested_clipped_bbox={clipped!r}; {reasons}"
+    )
 
 
 def image_digest(filepath: str, stored_digest: Any) -> str:
@@ -177,6 +220,8 @@ def export_collection(
                 "Each sample needs reviewed detections; use empty Detections "
                 "for a reviewed negative image"
             )
+        for detection in detections.detections:
+            validate_fiftyone_detection(sample, label_field, detection, width, height)
         valid_sample_ids.append(sample.id)
         split_counts[split] += 1
         source_species = sample_field(sample, "source_species")

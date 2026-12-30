@@ -219,7 +219,22 @@ def fiftyone_stub(monkeypatch, handoff):
     for index, member in enumerate(members):
         fields = member.model_dump(mode="json")
         fields["corrected_detections"] = SimpleNamespace(
-            detections=[object()] if index == 0 else []
+            detections=(
+                [
+                    SimpleNamespace(
+                        id="detection-0",
+                        label="Avena",
+                        bounding_box=[
+                            coco["annotations"][0]["bbox"][0] / 20,
+                            coco["annotations"][0]["bbox"][1] / 10,
+                            coco["annotations"][0]["bbox"][2] / 20,
+                            coco["annotations"][0]["bbox"][3] / 10,
+                        ],
+                    )
+                ]
+                if index == 0
+                else []
+            )
         )
         if index == 1:
             del fields["sources"]
@@ -260,6 +275,44 @@ def test_fiftyone_export_only_requests_labels_with_absolute_paths(
     assert reviewed.annotations[0].bbox == handoff[0]["annotations"][0]["bbox"]
 
 
+def test_fiftyone_reports_out_of_bounds_detection_before_export(fiftyone_stub):
+    _, collection = fiftyone_stub
+    samples = list(collection.iter_samples())
+    detection = SimpleNamespace(
+        id="detection-17",
+        label="Avena",
+        bounding_box=[
+            0.0009531712274,
+            -0.0023848275756,
+            0.9047520586,
+            0.4390240467,
+        ],
+    )
+    samples[0].get_field = Mock(
+        wraps=samples[0].get_field,
+        side_effect=lambda field: (
+            SimpleNamespace(detections=[detection])
+            if field == "corrected_detections"
+            else samples[0].get_field._mock_wraps(field)
+        ),
+    )
+    collection.iter_samples.return_value = iter(samples)
+
+    with pytest.raises(ValueError) as error:
+        export_collection(collection, "corrected_detections")
+
+    message = str(error.value)
+    assert "FiftyOne sample 0" in message
+    assert "detection detection-17" in message
+    assert "label='Avena'" in message
+    assert "label_field='corrected_detections'" in message
+    assert "normalized_bbox=" in message
+    assert "pixel_bbox=" in message
+    assert "suggested_clipped_bbox=[0.0009531712274, 0.0, " in message
+    assert "y=-0.0023848275756 < 0" in message
+    collection.export.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("bbox", "reasons"),
     [
@@ -272,7 +325,7 @@ def test_fiftyone_export_only_requests_labels_with_absolute_paths(
         (
             [19, 9, 1.000000000001, 2],
             [
-                "x + width=20.000000000001002 > image.width=20",
+                "x + width=20.000000000001 > image.width=20",
                 "y + height=11.0 > image.height=10",
             ],
         ),
@@ -284,17 +337,34 @@ def test_fiftyone_invalid_box_error_identifies_image_and_failed_checks(
     _, collection = fiftyone_stub
     coco, members = handoff
     coco["annotations"][0]["bbox"] = bbox
+    samples = list(collection.iter_samples())
+    original_get_field = samples[0].get_field
+    samples[0].get_field = lambda field: (
+        SimpleNamespace(
+            detections=[
+                SimpleNamespace(
+                    id="detection-17",
+                    label="Avena",
+                    bounding_box=[0.0625, 0.25, 0.225, 0.3],
+                )
+            ]
+        )
+        if field == "corrected_detections"
+        else original_get_field(field)
+    )
     sources = [
         {
             **members[0].sources[0].model_dump(mode="json"),
             "fiftyone_sample_id": "sample-17",
         }
     ]
-    samples = list(collection.iter_samples())
-    get_field = samples[0].get_field
-    samples[0].get_field = lambda field: (
-        sources if field == "sources" else get_field(field)
-    )
+
+    def get_fields(field):
+        if field == "sources":
+            return sources
+        return original_get_field(field)
+
+    samples[0].get_field = get_fields
     collection.iter_samples.return_value = iter(samples)
 
     with pytest.raises(ValueError) as error:
@@ -556,7 +626,15 @@ async def test_dataset_command_saves_membership_and_boxes_from_filtered_view(
             metadata=SimpleNamespace(width=20, height=10),
             get_field={
                 **member.model_dump(),
-                "boxes_sam3": SimpleNamespace(detections=[object()]),
+                "boxes_sam3": SimpleNamespace(
+                    detections=[
+                        SimpleNamespace(
+                            id="verified-detection",
+                            label="Avena",
+                            bounding_box=[0.0625, 0.25, 0.225, 0.3],
+                        )
+                    ]
+                ),
             }.get,
         )
     ]

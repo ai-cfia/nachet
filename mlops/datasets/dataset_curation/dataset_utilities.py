@@ -8,6 +8,7 @@ import logging
 import os
 
 from .assign_splits import DEFAULT_PERCENTAGES, DEFAULT_SEED, parse_percentages
+from .audit_dataset import DEFAULT_ISSUE_TAG, parse_label_fields
 
 logger = logging.getLogger(__name__)
 
@@ -22,12 +23,33 @@ def validate_parameters(
     split_label_set: str,
     percentages: str,
     seed: str,
+    audit_enabled: bool = False,
+    repair_boxes_enabled: bool = False,
+    audit_label_sets: str = "[]",
+    audit_split_label_set: str = "",
+    audit_tag_issues: bool = False,
+    box_issue_tag: str = DEFAULT_ISSUE_TAG,
 ) -> None:
     """Reject invalid workflow combinations before any dataset mutation."""
     if not dataset.strip():
         raise ValueError("Dataset name must not be empty")
-    if not merge_enabled and not split_enabled:
-        raise ValueError("Enable merge, split, or both operations")
+    if (
+        not audit_enabled
+        and not repair_boxes_enabled
+        and not merge_enabled
+        and not split_enabled
+    ):
+        raise ValueError("Enable audit, repair, merge, or split")
+    if repair_boxes_enabled and not audit_enabled:
+        raise ValueError("Repair requires the audit step to run first")
+    if audit_enabled:
+        parse_label_fields(audit_label_sets)
+        if audit_split_label_set and not audit_split_label_set.strip():
+            raise ValueError("Audit split label set must not be blank")
+        if audit_tag_issues and (
+            not box_issue_tag.strip() or "." in box_issue_tag or "\x00" in box_issue_tag
+        ):
+            raise ValueError("Box issue tag must be nonempty and name a label tag")
     if merge_enabled:
         try:
             sources = json.loads(source_label_sets)
@@ -66,6 +88,16 @@ def validate_parameters(
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", required=True)
+    parser.add_argument("--audit-enabled", choices=("true", "false"), default="false")
+    parser.add_argument(
+        "--repair-boxes-enabled", choices=("true", "false"), default="false"
+    )
+    parser.add_argument("--audit-label-sets", default="[]")
+    parser.add_argument("--audit-split-label-set", default="")
+    parser.add_argument(
+        "--audit-tag-issues", choices=("true", "false"), default="false"
+    )
+    parser.add_argument("--box-issue-tag", default=DEFAULT_ISSUE_TAG)
     parser.add_argument("--merge-enabled", choices=("true", "false"), required=True)
     parser.add_argument("--split-enabled", choices=("true", "false"), required=True)
     parser.add_argument("--source-label-sets", default="[]")
@@ -83,6 +115,12 @@ def main(argv: list[str] | None = None) -> None:
     try:
         validate_parameters(
             dataset=args.dataset,
+            audit_enabled=args.audit_enabled == "true",
+            repair_boxes_enabled=args.repair_boxes_enabled == "true",
+            audit_label_sets=args.audit_label_sets,
+            audit_split_label_set=args.audit_split_label_set,
+            audit_tag_issues=args.audit_tag_issues == "true",
+            box_issue_tag=args.box_issue_tag,
             merge_enabled=args.merge_enabled == "true",
             split_enabled=args.split_enabled == "true",
             source_label_sets=args.source_label_sets,
@@ -101,20 +139,25 @@ def main(argv: list[str] | None = None) -> None:
     if args.split_enabled == "true":
         logger.info(
             "Validated dataset utilities parameters for dataset %r: merge=%s, "
-            "split=%s, split target=%r, percentages=%s, seed=%r",
+            "split=%s, audit=%s, repair=%s, split target=%r, percentages=%s, seed=%r",
             args.dataset,
             args.merge_enabled,
             args.split_enabled,
+            args.audit_enabled,
+            args.repair_boxes_enabled,
             split_target,
             args.percentages,
             args.seed,
         )
     else:
         logger.info(
-            "Validated dataset utilities parameters for dataset %r: merge=%s, split=%s",
+            "Validated dataset utilities parameters for dataset %r: merge=%s, "
+            "split=%s, audit=%s, repair=%s",
             args.dataset,
             args.merge_enabled,
             args.split_enabled,
+            args.audit_enabled,
+            args.repair_boxes_enabled,
         )
 
 

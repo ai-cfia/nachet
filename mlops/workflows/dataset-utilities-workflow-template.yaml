@@ -23,6 +23,24 @@ spec:
       - name: split-enabled
         value: "false"
         description: Set true to assign sample splits in one label set. Defaults to false.
+      - name: audit-enabled
+        value: "false"
+        description: Set true to audit bounding boxes and report existing split values.
+      - name: repair-boxes-enabled
+        value: "false"
+        description: Explicitly correct repairable audited boxes. Requires audit-enabled.
+      - name: audit-label-sets
+        value: "[]"
+        description: JSON array of Detections fields to audit and repair; [] uses all fields.
+      - name: audit-split-label-set
+        value: ""
+        description: Optional Detections field whose eligible samples receive a split preflight.
+      - name: audit-tag-issues
+        value: "false"
+        description: Apply box-issue-tag to invalid detections during the audit.
+      - name: box-issue-tag
+        value: bbox-needs-repair
+        description: Detection tag used to locate audited bounding-box issues.
       - name: source-label-sets
         value: "[]"
         description: JSON array of source detection fields, preferred first; required for merge.
@@ -64,6 +82,18 @@ spec:
                   value: "{{workflow.parameters.merge-enabled}}"
                 - name: split-enabled
                   value: "{{workflow.parameters.split-enabled}}"
+                - name: audit-enabled
+                  value: "{{workflow.parameters.audit-enabled}}"
+                - name: repair-boxes-enabled
+                  value: "{{workflow.parameters.repair-boxes-enabled}}"
+                - name: audit-label-sets
+                  value: "{{workflow.parameters.audit-label-sets}}"
+                - name: audit-split-label-set
+                  value: "{{workflow.parameters.audit-split-label-set}}"
+                - name: audit-tag-issues
+                  value: "{{workflow.parameters.audit-tag-issues}}"
+                - name: box-issue-tag
+                  value: "{{workflow.parameters.box-issue-tag}}"
                 - name: source-label-sets
                   value: "{{workflow.parameters.source-label-sets}}"
                 - name: combined-label-set
@@ -85,6 +115,34 @@ spec:
                   value: "{{workflow.parameters.source-label-sets}}"
                 - name: combined-label-set
                   value: "{{workflow.parameters.combined-label-set}}"
+        - - name: audit-dataset
+            template: audit-dataset
+            when: "{{=workflow.parameters['audit-enabled'] == 'true'}}"
+            arguments:
+              parameters:
+                - name: dataset-name
+                  value: "{{workflow.parameters.dataset-name}}"
+                - name: label-fields
+                  value: "{{workflow.parameters.audit-label-sets}}"
+                - name: split-label-field
+                  value: "{{=workflow.parameters['audit-split-label-set'] != '' ? workflow.parameters['audit-split-label-set'] : (workflow.parameters['split-enabled'] == 'true' ? (workflow.parameters['merge-enabled'] == 'true' ? workflow.parameters['combined-label-set'] : workflow.parameters['split-label-set']) : '')}}"
+                - name: tag-issues
+                  value: "{{workflow.parameters.audit-tag-issues}}"
+                - name: issue-tag
+                  value: "{{workflow.parameters.box-issue-tag}}"
+                - name: fail-on-issues
+                  value: "{{=workflow.parameters['repair-boxes-enabled'] == 'true' ? 'false' : 'true'}}"
+        - - name: repair-boxes
+            template: repair-boxes
+            when: "{{=workflow.parameters['repair-boxes-enabled'] == 'true'}}"
+            arguments:
+              parameters:
+                - name: dataset-name
+                  value: "{{workflow.parameters.dataset-name}}"
+                - name: label-fields
+                  value: "{{workflow.parameters.audit-label-sets}}"
+                - name: issue-tag
+                  value: "{{workflow.parameters.box-issue-tag}}"
         - - name: assign-splits
             template: assign-splits
             when: "{{=workflow.parameters['split-enabled'] == 'true'}}"
@@ -105,6 +163,12 @@ spec:
           - name: dataset-name
           - name: merge-enabled
           - name: split-enabled
+          - name: audit-enabled
+          - name: repair-boxes-enabled
+          - name: audit-label-sets
+          - name: audit-split-label-set
+          - name: audit-tag-issues
+          - name: box-issue-tag
           - name: source-label-sets
           - name: combined-label-set
           - name: split-label-set
@@ -121,6 +185,18 @@ spec:
           - "{{inputs.parameters.merge-enabled}}"
           - --split-enabled
           - "{{inputs.parameters.split-enabled}}"
+          - --audit-enabled
+          - "{{inputs.parameters.audit-enabled}}"
+          - --repair-boxes-enabled
+          - "{{inputs.parameters.repair-boxes-enabled}}"
+          - --audit-label-sets
+          - "{{inputs.parameters.audit-label-sets}}"
+          - --audit-split-label-set
+          - "{{inputs.parameters.audit-split-label-set}}"
+          - --audit-tag-issues
+          - "{{inputs.parameters.audit-tag-issues}}"
+          - --box-issue-tag
+          - "{{inputs.parameters.box-issue-tag}}"
           - --source-label-sets
           - "{{inputs.parameters.source-label-sets}}"
           - --combined-label-set
@@ -208,6 +284,99 @@ spec:
           - "{{inputs.parameters.percentages}}"
           - --seed
           - "{{inputs.parameters.seed}}"
+        env:
+          - name: FIFTYONE_DATABASE_URI
+            valueFrom:
+              secretKeyRef:
+                name: nachet-preparation-cold-s3
+                key: FIFTYONE_DATABASE_URI
+          - name: FIFTYONE_DATABASE_NAME
+            valueFrom:
+              secretKeyRef:
+                name: nachet-preparation-cold-s3
+                key: FIFTYONE_DATABASE_NAME
+                optional: true
+        resources:
+          requests: {cpu: 250m, memory: 1Gi}
+          limits: {cpu: "1", memory: 4Gi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+
+    - name: audit-dataset
+      activeDeadlineSeconds: 1800
+      inputs:
+        parameters:
+          - name: dataset-name
+          - name: label-fields
+          - name: split-label-field
+          - name: tag-issues
+          - name: issue-tag
+          - name: fail-on-issues
+      container:
+        image: "{{workflow.parameters.curation-image}}"
+        imagePullPolicy: Always
+        command: [python, -m, dataset_curation.audit_dataset]
+        args:
+          - --dataset
+          - "{{inputs.parameters.dataset-name}}"
+          - --label-fields
+          - "{{inputs.parameters.label-fields}}"
+          - --split-label-field
+          - "{{inputs.parameters.split-label-field}}"
+          - --tag-issues
+          - "{{inputs.parameters.tag-issues}}"
+          - --issue-tag
+          - "{{inputs.parameters.issue-tag}}"
+          - --fail-on-issues
+          - "{{inputs.parameters.fail-on-issues}}"
+        env:
+          - name: FIFTYONE_DATABASE_URI
+            valueFrom:
+              secretKeyRef:
+                name: nachet-preparation-cold-s3
+                key: FIFTYONE_DATABASE_URI
+          - name: FIFTYONE_DATABASE_NAME
+            valueFrom:
+              secretKeyRef:
+                name: nachet-preparation-cold-s3
+                key: FIFTYONE_DATABASE_NAME
+                optional: true
+        resources:
+          requests: {cpu: 250m, memory: 1Gi}
+          limits: {cpu: "1", memory: 4Gi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+
+    - name: repair-boxes
+      activeDeadlineSeconds: 1800
+      inputs:
+        parameters:
+          - name: dataset-name
+          - name: label-fields
+          - name: issue-tag
+      container:
+        image: "{{workflow.parameters.curation-image}}"
+        imagePullPolicy: Always
+        command: [python, -m, dataset_curation.repair_bounding_boxes]
+        args:
+          - --dataset
+          - "{{inputs.parameters.dataset-name}}"
+          - --label-fields
+          - "{{inputs.parameters.label-fields}}"
+          - --issue-tag
+          - "{{inputs.parameters.issue-tag}}"
         env:
           - name: FIFTYONE_DATABASE_URI
             valueFrom:

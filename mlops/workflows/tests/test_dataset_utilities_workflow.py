@@ -17,6 +17,12 @@ def test_dataset_utilities_workflow_is_ordered_and_optional():
     assert spec["entrypoint"] == "dataset-utilities"
     assert parameters["merge-enabled"]["value"] == "false"
     assert parameters["split-enabled"]["value"] == "false"
+    assert parameters["audit-enabled"]["value"] == "false"
+    assert parameters["repair-boxes-enabled"]["value"] == "false"
+    assert parameters["audit-label-sets"]["value"] == "[]"
+    assert parameters["audit-split-label-set"]["value"] == ""
+    assert parameters["audit-tag-issues"]["value"] == "false"
+    assert parameters["box-issue-tag"]["value"] == "bbox-needs-repair"
     assert parameters["split-percentages"]["value"] == "70,15,15"
     assert parameters["randomization-seed"]["value"] == "31337"
 
@@ -24,17 +30,25 @@ def test_dataset_utilities_workflow_is_ordered_and_optional():
     assert [[step["name"] for step in group] for group in steps] == [
         ["validate-parameters"],
         ["merge-label-sets"],
+        ["audit-dataset"],
+        ["repair-boxes"],
         ["assign-splits"],
     ]
     assert steps[1][0]["when"] == (
         "{{=workflow.parameters['merge-enabled'] == 'true'}}"
     )
     assert steps[2][0]["when"] == (
+        "{{=workflow.parameters['audit-enabled'] == 'true'}}"
+    )
+    assert steps[3][0]["when"] == (
+        "{{=workflow.parameters['repair-boxes-enabled'] == 'true'}}"
+    )
+    assert steps[4][0]["when"] == (
         "{{=workflow.parameters['split-enabled'] == 'true'}}"
     )
     split_arguments = {
         parameter["name"]: parameter["value"]
-        for parameter in steps[2][0]["arguments"]["parameters"]
+        for parameter in steps[4][0]["arguments"]["parameters"]
     }
     assert "combined-label-set" in split_arguments["label-field"]
     assert "split-label-set" in split_arguments["label-field"]
@@ -52,6 +66,16 @@ def test_dataset_utilities_workflow_is_ordered_and_optional():
         "python",
         "-m",
         "dataset_curation.dataset_utilities",
+    ]
+    assert templates["audit-dataset"]["container"]["command"] == [
+        "python",
+        "-m",
+        "dataset_curation.audit_dataset",
+    ]
+    assert templates["repair-boxes"]["container"]["command"] == [
+        "python",
+        "-m",
+        "dataset_curation.repair_bounding_boxes",
     ]
     assert parameters["curation-image"]["value"] == (
         "ghcr.io/ai-cfia/nachet-dataset-release:main"

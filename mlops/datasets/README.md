@@ -181,10 +181,67 @@ intersection over union (IoU) with a kept box from an earlier field exceeds 95%.
 Matching uses box coordinates regardless of class. Exactly 95% overlap keeps
 both boxes.
 
-Both operations default to disabled. Choose merge, split, or both. A run with
-neither enabled fails validation before mutating the dataset. Split-only runs
-must name one existing detection field. When both are enabled, merge runs first
-and split targets the new merged destination field.
+All operations default to disabled. Choose audit, repair, merge, split, or a
+combination. A run with no operation enabled fails validation before mutating
+the dataset. Split-only runs must name one existing detection field. When merge
+and split are enabled, audit and optional repair run after merge and before
+split; split targets the new merged destination field.
+
+The same workflow can run a bounding-box and split audit. By default the audit
+does not change labels. It reports sample and detection counts, invalid boxes
+grouped by reason, existing
+sample-level split values, and up to 20 examples with sample ID, detection ID,
+label field, label, normalized box, and a suggested clipped box. An empty
+`audit-label-sets` JSON array audits every FiftyOne `Detections` field. A
+nonempty array limits the scan. A normal audit fails the step when invalid boxes
+are found, so split and other later steps cannot continue with known bad
+coordinates. When merge is enabled, the merged field already exists at this
+point; rerun the audit/repair-only workflow against that field rather than
+attempting to recreate it.
+Set `audit-tag-issues=true` to tag invalid detections for review in the FiftyOne
+App; the default `bbox-needs-repair` tag can be changed with `box-issue-tag`.
+
+### Audit boxes and existing splits
+
+```bash
+argo submit -n argo-workflows --from workflowtemplate/nachet-dataset-utilities \
+  -p dataset-name=collection-01-review \
+  -p audit-enabled=true \
+  -p 'audit-label-sets=["boxes_combined"]' \
+  -p audit-split-label-set=boxes_combined \
+  -p audit-tag-issues=true
+```
+
+FiftyOne bounding boxes are normalized `[x, y, width, height]`. The audit marks
+negative starts, non-positive dimensions, non-finite or nonnumeric coordinates,
+and boxes extending past the normalized image bounds. Boxes that retain positive
+area after clipping are reported as repairable. Fully outside boxes and
+malformed, non-finite, zero-area, or negative-area boxes require manual review.
+Audit, repair, FiftyOne export, label merging, and pixel-space COCO validation
+use the same bounding-box rule engine; release export still rejects rather than
+silently clipping invalid labels.
+The audit also reports every existing split value. During split assignment, the
+workflow logs the preexisting values among eligible samples before overwriting
+them.
+
+Correction is a separate gated operation. Set `repair-boxes-enabled=true` on a
+second run after reviewing the audit. The audit runs first without blocking the
+repair, then clips every safely repairable box to `[0, 1]` and removes the issue
+tag. If any selected box is unrepairable, no box coordinates are changed. The
+repair step re-audits the result and fails if any invalid box remains.
+
+```bash
+argo submit -n argo-workflows --from workflowtemplate/nachet-dataset-utilities \
+  -p dataset-name=collection-01-review \
+  -p audit-enabled=true \
+  -p repair-boxes-enabled=true \
+  -p 'audit-label-sets=["boxes_combined"]'
+```
+
+Repair never changes labels, the `verified` tag, categories, detections, or image
+data. It only clips out-of-bounds normalized coordinates for boxes with positive
+area and removes the configured issue tag from corrected detections. Unsafely
+malformed labels remain unchanged for human correction.
 
 ### Merge only
 

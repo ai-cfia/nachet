@@ -103,6 +103,7 @@ def assign_species_splits(
 
     grouped_ids: dict[str, list[Hashable]] = defaultdict(list)
     excluded = Counter()
+    existing_split_counts = Counter()
     samples_scanned = 0
     eligible_samples = 0
     view = dataset.select_fields(["source_species", "split", label_field])
@@ -119,6 +120,10 @@ def assign_species_splits(
         else:
             grouped_ids[species].append(sample.id)
             eligible_samples += 1
+            current_split = sample.get_field("split")
+            existing_split_counts[
+                "<missing>" if current_split is None else repr(current_split)
+            ] += 1
         if samples_scanned % PROGRESS_SAMPLE_INTERVAL == 0:
             logger.info(
                 "Split assignment scan progress on dataset %r: scanned %d samples, "
@@ -137,6 +142,13 @@ def assign_species_splits(
         len(grouped_ids),
         sum(excluded.values()),
         dict(excluded),
+    )
+    logger.info(
+        "Preexisting splits among %d eligible samples on dataset %r: %s; "
+        "these values will be overwritten",
+        eligible_samples,
+        dataset_name,
+        dict(existing_split_counts),
     )
     if not grouped_ids:
         raise ValueError(
