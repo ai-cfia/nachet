@@ -50,19 +50,19 @@ jobs:
         ports:
           - 5432:5432
       nachet-detector:
-        image: wiremock/wiremock:3.13.2
+        image: wiremock/wiremock:3.13.3
         ports:
           - 5001:8080
         volumes:
           - ./e2e/mocks/nachet-detector:/home/wiremock/mappings
       nachet-15spp-classifier:
-        image: wiremock/wiremock:3.13.2
+        image: wiremock/wiremock:3.13.3
         ports:
           - 5003:8080
         volumes:
           - ./e2e/mocks/nachet-15spp-classifier:/home/wiremock/mappings
       nachet-27spp-classifier:
-        image: wiremock/wiremock:3.13.2
+        image: wiremock/wiremock:3.13.3
         ports:
           - 5002:8080
         volumes:
@@ -88,7 +88,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          python-version: "3.14"
+          python-version: "3.15"
 
       - name: Install Azurite
         run: npm install -g azurite
