@@ -542,7 +542,7 @@ async def test_legacy_releases_keep_hashes_and_remain_retryable(release_env, sta
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["record_outputs", "manifest"])
+@pytest.mark.parametrize("failure", ["record_image_output", "manifest"])
 async def test_interrupted_publication_is_unselectable_and_retryable(
     release_env, failure
 ):
@@ -563,6 +563,140 @@ async def test_interrupted_publication_is_unselectable_and_retryable(
         assert (
             await session.scalar(select(func.count()).select_from(DatasetRelease)) == 1
         )
+
+
+@pytest.mark.asyncio
+async def test_crop_outputs_are_recorded_and_committed_per_image(release_env):
+    controller, storage, sessions = release_env
+    original = controller.catalog.record_image_output
+    recorded_positions = []
+
+    async def record_image_output(release_id, image_id, image, position, crops):
+        recorded_positions.append(position)
+        await original(release_id, image_id, image, position, crops)
+        async with sessions() as session:
+            count = await session.scalar(select(func.count()).select_from(DatasetCrop))
+            assert count == len(recorded_positions)
+
+    with (
+        patch.object(
+            controller.catalog,
+            "record_image_output",
+            side_effect=record_image_output,
+        ) as record,
+        patch("dataset_release.catalog.CATALOG_READ_BATCH_SIZE", 2),
+    ):
+        registration = await controller.publish_release(specification(storage))
+
+    assert record.await_count == 3
+    assert recorded_positions == [0, 1, 2]
+    assert registration.status == "ready"
+    async with sessions() as session:
+        assert await session.scalar(select(func.count()).select_from(DatasetCrop)) == 3
+
+
+@pytest.mark.asyncio
+async def test_retry_resumes_from_per_image_output_commits(release_env):
+    controller, storage, sessions = release_env
+    original = controller.catalog.record_image_output
+    calls = 0
+
+    async def interrupt_second_image(release_id, image_id, image, position, crops):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("Interrupted after first image")
+        await original(release_id, image_id, image, position, crops)
+
+    try:
+        with patch.object(
+            controller.catalog,
+            "record_image_output",
+            side_effect=interrupt_second_image,
+        ):
+            with pytest.raises(OSError, match="Interrupted after first image"):
+                await controller.publish_release(specification(storage))
+    finally:
+        calls = 0
+
+    async with sessions() as session:
+        assert await session.scalar(select(func.count()).select_from(DatasetCrop)) == 1
+        assert (
+            await session.scalar(
+                select(func.count())
+                .select_from(DatasetMembership)
+                .where(DatasetMembership.size.is_not(None))
+            )
+            == 1
+        )
+
+    storage.reads.clear()
+    with patch.object(controller, "_validate", AsyncMock()):
+        registration = await controller.publish_release(specification(storage))
+    assert registration.status == "ready"
+    assert storage.reads == [
+        "png/detection/" + sha256(png_bytes("green")) + ".png",
+        "png/detection/" + sha256(png_bytes("blue")) + ".png",
+    ]
+    async with sessions() as session:
+        assert await session.scalar(select(func.count()).select_from(DatasetCrop)) == 3
+
+
+@pytest.mark.asyncio
+async def test_duplicate_image_bytes_keep_independent_resume_checkpoints(release_env):
+    controller, storage, sessions = release_env
+    source = specification(storage)
+    value = source.model_dump(mode="json")
+    duplicate = deepcopy(value["coco"]["images"][0])
+    duplicate["id"] = 4
+    value["coco"]["images"].append(duplicate)
+    spec = ReleaseSpec.model_validate(value)
+
+    original = controller.catalog.record_image_output
+    calls = 0
+
+    async def interrupt_second(release_id, image_id, image, position, crops):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("Interrupted after first duplicate candidate")
+        await original(release_id, image_id, image, position, crops)
+
+    with patch.object(
+        controller.catalog,
+        "record_image_output",
+        side_effect=interrupt_second,
+    ):
+        with pytest.raises(OSError, match="first duplicate candidate"):
+            await controller.publish_release(spec)
+
+    registration = await controller.get_release_registration(spec.name, spec.version)
+    checkpoints = await controller.catalog.completed_image_outputs(registration.id)
+    assert set(checkpoints) == {1}
+
+    storage.reads.clear()
+    with patch.object(controller, "_validate", AsyncMock()):
+        registration = await controller.publish_release(spec)
+    assert registration.status == "ready"
+    assert len(storage.reads) == 3
+
+
+@pytest.mark.asyncio
+async def test_resume_still_validates_skipped_media(release_env):
+    controller, storage, _ = release_env
+    spec = specification(storage)
+    with patch.object(
+        controller.catalog, "manifest", side_effect=OSError("Interrupted")
+    ):
+        with pytest.raises(OSError, match="Interrupted"):
+            await controller.publish_release(spec)
+
+    key = spec.coco.images[0].file_name
+    storage.objects["datasets", key] = b"corrupt"
+    storage.reads.clear()
+    with pytest.raises(ReleaseConflict, match="Object checksum/size mismatch"):
+        await controller.publish_release(spec)
+    assert key in storage.reads
 
 
 @pytest.mark.asyncio
@@ -836,8 +970,8 @@ async def test_preparation_rejects_staging_release(release_env, monkeypatch):
 async def test_preparation_overwrites_staging_release_after_export(
     release_env, monkeypatch
 ):
-    controller, storage, _ = release_env
-    spec = specification(storage, crops=False)
+    controller, storage, sessions = release_env
+    spec = specification(storage)
     metadata = ReleaseDefinition.model_validate(spec.model_dump(exclude={"coco"}))
     await controller.create_release(metadata)
     await controller.catalog.prepare(metadata.name, metadata.version, spec.coco)
@@ -880,6 +1014,27 @@ async def test_preparation_overwrites_staging_release_after_export(
     assert registration.status == "draft"
     assert registration.request_sha256 is None
     assert registration.manifest_sha256 is None
+    async with sessions() as session:
+        row = await session.get(DatasetRelease, registration.id)
+        assert (
+            await session.scalar(
+                select(func.count())
+                .select_from(DatasetMembership)
+                .where(
+                    DatasetMembership.release_id == row.id,
+                    DatasetMembership.size.is_not(None),
+                )
+            )
+            == 0
+        )
+        assert (
+            await session.scalar(
+                select(func.count())
+                .select_from(DatasetCrop)
+                .where(DatasetCrop.release_id == row.id)
+            )
+            == 0
+        )
 
 
 def test_prepare_cli_accepts_workflow_creation_metadata():

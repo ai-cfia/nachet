@@ -63,8 +63,8 @@ class ImagePublishingTest(unittest.TestCase):
                     for item in release_step["arguments"]["parameters"]
                     if item["name"] == "trainer-image"
                 )
-                self.assertIn("classifier-trainer:0.3.35", trainer["value"])
-                self.assertIn("detector-trainer:0.3.34", trainer["value"])
+                self.assertIn("classifier-trainer:0.3.37", trainer["value"])
+                self.assertIn("detector-trainer:0.3.36", trainer["value"])
             for template in config["spec"].get("templates", []):
                 for parameter in template.get("inputs", {}).get("parameters", []):
                     if parameter["name"] == "image" or parameter["name"].endswith(
