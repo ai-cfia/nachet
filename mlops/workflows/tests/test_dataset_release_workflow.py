@@ -163,7 +163,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 self.assertEqual(defaults["evaluation-sets"], "[]")
                 self.assertEqual(
                     defaults["dataset-image"],
-                    "ghcr.io/ai-cfia/nachet-dataset-release:0.3.11",
+                    "ghcr.io/ai-cfia/nachet-dataset-release:0.3.12",
                 )
                 args = preflight["args"]
                 self.assertEqual(
@@ -348,12 +348,13 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
             for item in self.release["arguments"]["parameters"]
         }
         self.assertEqual(
-            parameters["image"], "ghcr.io/ai-cfia/nachet-dataset-release:0.3.11"
+            parameters["image"], "ghcr.io/ai-cfia/nachet-dataset-release:0.3.12"
         )
         self.assertEqual(parameters["fiftyone-dataset-name"], "")
         self.assertEqual(parameters["label-set-name"], "")
         self.assertEqual(parameters["container"], "nachet-seed-image-dataset")
         self.assertEqual(parameters["source-mode"], "fiftyone")
+        self.assertEqual(parameters["overwrite"], "false")
         source_mode = next(
             item
             for item in self.release["arguments"]["parameters"]
@@ -377,6 +378,12 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
         )
         self.assertIn("classifier", generate_crops["description"])
         self.assertIn("detector-only", generate_crops["description"])
+        overwrite = next(
+            parameter
+            for parameter in self.release["arguments"]["parameters"]
+            if parameter["name"] == "overwrite"
+        )
+        self.assertEqual(overwrite["enum"], ["false", "true"])
 
         templates = {item["name"]: item for item in self.release["templates"]}
         for template_name in (
@@ -394,7 +401,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
         }
         self.assertEqual(
             release_parameters["image"]["default"],
-            "ghcr.io/ai-cfia/nachet-dataset-release:0.3.11",
+            "ghcr.io/ai-cfia/nachet-dataset-release:0.3.12",
         )
         for name in (
             "fiftyone-dataset-name",
@@ -404,6 +411,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
             "conversion-revision",
             "generate-crops",
             "source-mode",
+            "overwrite",
         ):
             self.assertIn("default", release_parameters[name])
 
@@ -417,6 +425,10 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(
             exporter["command"],
             ["python", "-m", "dataset_release"],
+        )
+        self.assertEqual(
+            exporter["args"][exporter["args"].index("--overwrite") + 1],
+            "{{inputs.parameters.overwrite}}",
         )
         self.assertIn("prepare", exporter["args"])
         self.assertNotIn("--settings-json", exporter["args"])

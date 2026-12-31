@@ -106,24 +106,58 @@ class ReleaseCatalog:
         except IntegrityError as error:
             raise ReleaseConflict("Release name/version already exists") from error
 
-    async def _ensure_draft(self, value: ReleaseDefinition) -> None:
-        """Create a draft or reuse it only when the complete definition matches."""
+    @staticmethod
+    def _check_prepare_row(
+        row: DatasetRelease,
+        value: ReleaseDefinition,
+        *,
+        overwrite: bool,
+    ) -> None:
+        if not row.database_backed:
+            raise ReleaseConflict("Release is not database-backed")
+        if not overwrite and row.status != "draft":
+            raise ReleaseConflict(
+                "Release is not a draft; retry publication without "
+                "FiftyOne inputs or use a new version"
+            )
+        if not overwrite and definition(row).model_dump(
+            mode="json"
+        ) != value.model_dump(mode="json"):
+            raise ReleaseConflict(
+                "Existing draft metadata differs from the requested metadata"
+            )
+
+    async def preflight_prepare(
+        self, value: ReleaseDefinition, *, overwrite: bool = False
+    ) -> None:
+        """Check an existing release before expensive reviewed-label export."""
+        value = ReleaseDefinition.model_validate(value.model_dump(mode="json"))
+        async with self.sessions() as session:
+            row = await session.scalar(
+                select(DatasetRelease).where(
+                    DatasetRelease.name == value.name,
+                    DatasetRelease.version == value.version,
+                )
+            )
+            if row is None:
+                return
+            if row.container != self.container:
+                raise ReleaseConflict("Release belongs to a different container")
+            self._check_prepare_row(row, value, overwrite=overwrite)
+
+    async def _ensure_draft(
+        self, value: ReleaseDefinition, *, overwrite: bool = False
+    ) -> None:
+        """Create a draft or accept an existing release according to its policy."""
         try:
             await self.create(value)
         except ReleaseConflict as error:
             async with self.sessions() as session:
                 row = await self.row(session, value.name, value.version)
-                if row.status != "draft" or not row.database_backed:
-                    raise ReleaseConflict(
-                        "Release is not a draft; retry publication without "
-                        "FiftyOne inputs or use a new version"
-                    ) from error
-                if definition(row).model_dump(mode="json") != value.model_dump(
-                    mode="json"
-                ):
-                    raise ReleaseConflict(
-                        "Existing draft metadata differs from the requested metadata"
-                    ) from error
+                try:
+                    self._check_prepare_row(row, value, overwrite=overwrite)
+                except ReleaseConflict as conflict:
+                    raise conflict from error
 
     async def metadata(self, name: str, version: str) -> ReleaseDefinition:
         """Read catalog metadata, rejecting legacy releases whose metadata is in blobs."""
@@ -196,6 +230,9 @@ class ReleaseCatalog:
         version: str,
         coco: ReviewedCoco,
         memberships: list[ImageMembership] | None = None,
+        *,
+        overwrite: bool = False,
+        metadata: ReleaseDefinition | None = None,
     ) -> None:
         """Atomically save reviewed labels, image entities, and derived statistics.
 
@@ -208,7 +245,36 @@ class ReleaseCatalog:
 
         async with self.sessions.begin() as session:
             row = await self.row(session, name, version, lock=True)
-            self.require_draft(row)
+            if overwrite:
+                if metadata is None:
+                    raise ValueError("Overwrite preparation requires release metadata")
+                self._check_prepare_row(row, metadata, overwrite=True)
+                for field in ReleaseMetadata.model_fields:
+                    setattr(row, field, None)
+                row.author = metadata.author
+                row.description = metadata.description
+                row.dataset_cutoff_date = metadata.dataset_cutoff_date
+                row.previous_version = metadata.previous_version
+                row.conversion_revision = metadata.conversion.code_revision
+                row.generate_crops = metadata.generate_crops
+                row.request_sha256 = None
+                row.manifest_sha256 = None
+                row.crop_recipe = None
+                row.coco_attributes = None
+                row.coco_categories = None
+                row.coco_annotations = None
+                row.status = "draft"
+                await session.execute(
+                    delete(DatasetCrop).where(DatasetCrop.release_id == row.id)
+                )
+                await session.execute(
+                    delete(DatasetMembership).where(
+                        DatasetMembership.release_id == row.id
+                    )
+                )
+                await session.flush()
+            else:
+                self.require_draft(row)
             existing = await self.members(session, row)
             if memberships is None:
                 memberships = [

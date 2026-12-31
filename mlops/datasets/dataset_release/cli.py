@@ -66,6 +66,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         type=_parse_bool,
         help="Generate classification crops (true or false)",
     )
+    prepare.add_argument(
+        "--overwrite",
+        default=False,
+        type=_parse_bool,
+        help="Replace an existing release draft after export (true or false)",
+    )
     member = actions.add_parser(
         "add-image", help="Add an offline export's image membership to a draft"
     )
@@ -171,6 +177,7 @@ async def run_dataset_release_command(args: argparse.Namespace) -> dict | list:
                         metadata,
                         dataset_name=args.fiftyone_dataset_name,
                         label_field=args.label_field,
+                        overwrite=args.overwrite,
                     )
                 except (ReleaseConflict, ReleaseNotReady):
                     raise

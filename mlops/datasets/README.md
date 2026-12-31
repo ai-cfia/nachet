@@ -354,7 +354,7 @@ uv run --project mlops/datasets --no-sync python \
   prepare reviewed-seeds v1 \
   --fiftyone-dataset-name seeds --label-field boxes_sam3 \
   --author reviewer --conversion-revision png-converter-v1 \
-  --generate-crops true
+  --generate-crops true --overwrite false
 ```
 
 The preparation command keeps detections in `boxes_sam3`
@@ -527,8 +527,11 @@ Crop writes use atomic non-overwriting storage operations. S3 requires support
 for `If-None-Match: *`; conditional conflicts can be retried without overwriting.
 S3 uploads send the literal payload SHA-256 (`x-amz-content-sha256`) instead of
 boto3's default unsigned trailer, so Ceph RGW can reject a body that does not match
-the signed hash. Proxies in front of the endpoint must preserve it. Publication
-still reads each crop back after uploading it.
+the signed hash. Proxies in front of the endpoint must preserve it. Because crop keys
+contain the SHA-256 of their bytes, publication accepts conditional-write collisions
+without reading them immediately and sends identical crops once per run. Release
+validation reads and verifies each unique crop key; S3 publication does not issue a
+post-upload metadata `HEAD`.
 Grant trainers read access to the registry and dataset objects; restrict writes
 to publishers. Database backups are now essential for new release metadata,
 membership and labels, while blob retention protects PNG bytes and legacy
@@ -625,7 +628,12 @@ proxy does not enforce the header. The release S3 identity needs
 `s3:PutObject` and `s3:DeleteObject` on
 `smoke/payload-sha256/*` so the uniquely named probes are cleaned up. Its
 default `source-mode=fiftyone` then runs one `prepare-release` pod, followed by
-the existing publish and validate pods.
+the existing publish and validate pods. Preparation checks the registry state
+before exporting FiftyOne data. `overwrite` defaults to `false`; when false, an
+existing non-draft release fails immediately instead of exporting for several
+minutes. Set `overwrite=true` to replace a database-backed release with a newly
+exported draft. The reset and reviewed-label write happen in one transaction after
+the export succeeds.
 Supply `fiftyone-dataset-name`, `label-set-name`, `author`, and
 `conversion-revision`. The
 preparation operation validates the complete request, exports only `verified`
@@ -643,9 +651,9 @@ The workflow requires both FiftyOne selection parameters together and validates
 complete input before writing release state. Use `source-mode=publish-only` for
 an already-prepared release, including recovery of staging or ready releases.
 The draft state is an internal SQL implementation detail: operators neither
-create nor select it in Argo. A release that has already left draft cannot be
-re-prepared; publish-only retries verify its existing content. The template
-does not assign splits or run migrations.
+create nor select it in Argo. Use publish-only to retry an existing prepared
+release without re-exporting it. The template does not assign splits or run
+migrations.
 
 The `nachet-dataset-release-smoke` WorkflowTemplate is no longer supported.
 Delete any previously deployed copy before using the updated release template:
@@ -724,7 +732,8 @@ argo submit --namespace argo-workflows \
   --parameter label-set-name=boxes_combined \
   --parameter author=reviewer \
   --parameter conversion-revision="$CODE_REVISION" \
-  --parameter generate-crops=true
+  --parameter generate-crops=true \
+  --parameter overwrite=false
 ```
 
 For an existing prepared release, add `--parameter source-mode=publish-only`
