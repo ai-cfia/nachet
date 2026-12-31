@@ -547,8 +547,8 @@ class DatasetController:
             "Dataset release ready: release={}/{} images={} crops={} elapsed_s={:.1f}",
             spec.name,
             spec.version,
-            len(images),
-            len(crops),
+            len(manifest.images),
+            len(manifest.crops),
             monotonic() - started,
         )
         return result
@@ -581,6 +581,22 @@ class DatasetController:
         annotations: dict[int, list] = {}
         for annotation in spec.coco.annotations:
             annotations.setdefault(annotation.image_id, []).append(annotation)
+        completed = (
+            await self.catalog.completed_image_outputs(registration.id)
+            if registration.database_backed
+            else {}
+        )
+        image_ids = {image.id for image in spec.coco.images}
+        unknown_checkpoints = completed.keys() - image_ids
+        if unknown_checkpoints:
+            raise ReleaseConflict(
+                "Recorded image outputs do not match the specification"
+            )
+        completed_crops = (
+            sum(len(annotations.get(image_id, [])) for image_id in completed)
+            if spec.generate_crops
+            else 0
+        )
         images: dict[str, FileReference] = {}
         crops: list[CropReference] = []
         crop_position = 0
@@ -591,12 +607,28 @@ class DatasetController:
             "preparing-media",
             images=len(spec.coco.images),
             crops=len(spec.coco.annotations) if spec.generate_crops else 0,
+            resumed_images=len(completed),
+            resumed_crops=completed_crops if spec.generate_crops else 0,
             current=(
+                f"resume checkpoint images={len(completed)} crops={completed_crops}; "
                 f"verify images={len(spec.coco.images)} "
                 f"and generate crops={spec.generate_crops}"
             ),
         ) as progress:
             for image in spec.coco.images:
+                image_annotations = (
+                    annotations.get(image.id, []) if spec.generate_crops else []
+                )
+                if image.id in completed:
+                    progress.update(
+                        current=(
+                            f"resume checkpoint image_id={image.id} "
+                            f"crops={len(image_annotations)}"
+                        )
+                    )
+                    crop_position += len(image_annotations)
+                    crop_count += len(image_annotations)
+                    continue
                 progress.update(
                     current=f"download image_id={image.id} key={image.file_name}"
                 )
@@ -619,7 +651,7 @@ class DatasetController:
                 image_crops: list[CropReference] = []
                 crop_files: dict[str, FileReference] = {}
                 if spec.generate_crops:
-                    for annotation in annotations.get(image.id, []):
+                    for annotation in image_annotations:
                         progress.update(
                             current=f"crop image_id={image.id} annotation_id={annotation.id}"
                         )
@@ -645,6 +677,7 @@ class DatasetController:
                 if registration.database_backed:
                     await self.catalog.record_image_output(
                         registration.id,
+                        image.id,
                         image_reference,
                         crop_position,
                         image_crops,

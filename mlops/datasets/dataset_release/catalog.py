@@ -398,6 +398,7 @@ class ReleaseCatalog:
     async def record_image_output(
         self,
         release_id: UUID,
+        image_id: int,
         image: FileReference,
         position: int,
         crops: list[CropReference],
@@ -414,7 +415,7 @@ class ReleaseCatalog:
                 update(DatasetMembership)
                 .where(
                     DatasetMembership.release_id == release_id,
-                    DatasetMembership.sha256 == image.sha256,
+                    DatasetMembership.image_id == image_id,
                 )
                 .values(size=image.size)
             )
@@ -443,6 +444,26 @@ class ReleaseCatalog:
                         for offset, crop in enumerate(crops)
                     ],
                 )
+
+    async def completed_image_outputs(self, release_id: UUID) -> dict[int, int]:
+        """Return durable per-image checkpoints without loading membership entities."""
+        async with self.sessions() as session:
+            values = (
+                await session.execute(
+                    select(DatasetMembership.image_id, DatasetMembership.size).where(
+                        DatasetMembership.release_id == release_id,
+                        DatasetMembership.size.is_not(None),
+                    )
+                )
+            ).all()
+        completed: dict[int, int] = {}
+        for image_id, size in values:
+            if image_id is None or size is None:
+                raise ReleaseConflict(
+                    "Completed membership is missing its image identity or size"
+                )
+            completed[image_id] = size
+        return completed
 
     async def manifest(
         self, registration: ReleaseRegistration, spec: ReleaseSpec

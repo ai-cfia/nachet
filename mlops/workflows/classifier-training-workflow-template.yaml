@@ -14,7 +14,7 @@ spec:
     parameters:
       - name: trainer-image
         description: Full trainer image reference. Use a digest to pin the build.
-        value: ghcr.io/ai-cfia/nachet-classifier-trainer:0.3.36
+        value: ghcr.io/ai-cfia/nachet-classifier-trainer:0.3.37
       - name: export-image
         description: Full export image reference. Use a digest to pin the build.
         value: ghcr.io/ai-cfia/nachet-export:0.2.3
@@ -22,7 +22,7 @@ spec:
         description: >-
           Full dataset release image reference for release preflight and EDA.
           Use a digest to pin the build.
-        value: ghcr.io/ai-cfia/nachet-dataset-release:0.3.14
+        value: ghcr.io/ai-cfia/nachet-dataset-release:0.3.15
       - name: utility-image
         description: >-
           Full utility image reference for MLflow run and checkpoint steps.

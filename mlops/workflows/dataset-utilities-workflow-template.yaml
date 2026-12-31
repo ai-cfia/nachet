@@ -14,7 +14,7 @@ spec:
     parameters:
       - name: curation-image
         description: Shared dataset runtime image. Use a digest to pin it.
-        value: ghcr.io/ai-cfia/nachet-dataset-release:0.3.14
+        value: ghcr.io/ai-cfia/nachet-dataset-release:0.3.15
       - name: dataset-name
         description: FiftyOne dataset containing the label sets and sample metadata.
       - name: merge-enabled

@@ -286,6 +286,33 @@ def test_progress_reports_measured_throughput_and_remaining_time(
     )
 
 
+def test_progress_excludes_resumed_items_from_attempt_rate(release_logs, monkeypatch):
+    from dataset_release import progress
+
+    report = progress.ReleaseProgress(
+        "seeds",
+        "v1",
+        "preparing-media",
+        total_images=2,
+        total_crops=6,
+        images=1,
+        crops=3,
+        resumed_images=1,
+        resumed_crops=3,
+        started=100,
+    )
+    report.update(images=1, crops=1, current="crop image_id=2 annotation_id=4")
+    monkeypatch.setattr(progress, "monotonic", lambda: 102)
+
+    report.report("progress")
+
+    assert release_logs[-1]["message"] == (
+        "Dataset release progress: release=seeds/v1 stage=preparing-media "
+        "images=2/2 crops=4/6 elapsed_s=2.0 rate_items_s=1.00 eta_s=2.0 "
+        "resumed images=1 crops=3 current=crop image_id=2 annotation_id=4"
+    )
+
+
 def test_single_operation_progress_has_no_fake_item_metrics(release_logs, monkeypatch):
     from dataset_release import progress
 

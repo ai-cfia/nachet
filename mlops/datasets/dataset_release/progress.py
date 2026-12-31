@@ -23,6 +23,8 @@ class ReleaseProgress:
     crops: int = 0
     total_samples: int = 0
     samples: int = 0
+    resumed_images: int = 0
+    resumed_crops: int = 0
     current: str = "starting"
     started: float = field(default_factory=monotonic)
     _lock: LockType = field(default_factory=Lock, repr=False)
@@ -54,6 +56,8 @@ class ReleaseProgress:
                 total_images,
                 total_crops,
                 total_samples,
+                resumed_images,
+                resumed_crops,
                 current,
             ) = (
                 self.images,
@@ -62,6 +66,8 @@ class ReleaseProgress:
                 self.total_images,
                 self.total_crops,
                 self.total_samples,
+                self.resumed_images,
+                self.resumed_crops,
                 self.current,
             )
         elapsed = monotonic() - self.started
@@ -79,12 +85,13 @@ class ReleaseProgress:
         else:
             completed = total = 0
         if total:
-            rate = completed / elapsed if elapsed > 0 else 0
+            attempt_completed = completed - resumed_images - resumed_crops
+            rate = attempt_completed / elapsed if elapsed > 0 else 0
             eta = f"{max(total - completed, 0) / rate:.1f}" if rate > 0 else "unknown"
             timing_metrics.extend((f"rate_items_s={rate:.2f}", f"eta_s={eta}"))
         log = logger.error if error_type else logger.info
         log(
-            "Dataset release {}: release={}/{} stage={}{} elapsed_s={:.1f}{} "
+            "Dataset release {}: release={}/{} stage={}{} elapsed_s={:.1f}{}{} "
             "current={}{}",
             status,
             self.name,
@@ -93,6 +100,11 @@ class ReleaseProgress:
             f" {' '.join(count_metrics)}" if count_metrics else "",
             elapsed,
             f" {' '.join(timing_metrics)}" if timing_metrics else "",
+            (
+                f" resumed images={resumed_images} crops={resumed_crops}"
+                if resumed_images or resumed_crops
+                else ""
+            ),
             current,
             f" error_type={error_type}" if error_type else "",
         )
@@ -106,6 +118,8 @@ def release_stage(
     *,
     images: int = 0,
     crops: int = 0,
+    resumed_images: int = 0,
+    resumed_crops: int = 0,
     current: str = "starting",
 ) -> Iterator[ReleaseProgress]:
     progress = ReleaseProgress(
@@ -114,6 +128,10 @@ def release_stage(
         stage,
         total_images=images,
         total_crops=crops,
+        images=resumed_images,
+        crops=resumed_crops,
+        resumed_images=resumed_images,
+        resumed_crops=resumed_crops,
         current=current,
     )
     finished = Event()

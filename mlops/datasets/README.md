@@ -508,10 +508,13 @@ Publication locks and changes the draft to `staging`, fixing the request hash an
 crop recipe before expensive work. It verifies existing detection PNG bytes and
 dimensions, optionally writes crops, records verified sizes and crop lineage,
 generates the manifest, validates its files, then commits `ready` and the manifest
-checksum. Database-backed outputs commit after each image, so retries replace only
-that image's crop rows and never materialize the full crop lineage as ORM objects.
-Detection-only publication writes no blobs. JSON is UTF-8 with sorted keys, compact
-separators and finite numbers. COCO array order is preserved.
+checksum. Database-backed outputs commit after each image, so retries resume at the
+first uncommitted image instead of repeating completed downloads and crop generation.
+They replace only the current image's crop rows and never materialize the full crop
+lineage as ORM objects. Skipped images are still checked against their recorded size
+and SHA during final validation. Detection-only publication writes no blobs. JSON is
+UTF-8 with sorted keys, compact separators and finite numbers. COCO array order is
+preserved.
 
 Crop generation uses reviewed boxes, floors left/top and ceils right/bottom,
 converts to RGB, and saves PNG at compression level 6 using OpenCV. Its recorded
