@@ -392,6 +392,7 @@ class DatasetController:
                 head_after_upload=False,
             )
         except BlobAlreadyExistsError:
+            # The content-addressed key identifies the payload; validation reads it.
             pass
         return FileReference(key=key, sha256=sha256(data), size=len(data))
 
