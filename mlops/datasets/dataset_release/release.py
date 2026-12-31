@@ -137,8 +137,10 @@ class DatasetController:
         *,
         dataset_name: str,
         label_field: str,
+        overwrite: bool = False,
     ) -> ReleaseSpec:
-        """Validate and export verified labels, then save a matching draft."""
+        """Check release state before exporting, then save verified labels."""
+        await self.catalog.preflight_prepare(metadata, overwrite=overwrite)
         from . import fiftyone_export
 
         with release_stage(
@@ -167,8 +169,15 @@ class DatasetController:
                 f"annotations={len(coco.annotations)}"
             ),
         ) as progress:
-            await self.catalog._ensure_draft(metadata)
-            await self.catalog.prepare(metadata.name, metadata.version, coco, members)
+            await self.catalog._ensure_draft(metadata, overwrite=overwrite)
+            await self.catalog.prepare(
+                metadata.name,
+                metadata.version,
+                coco,
+                members,
+                overwrite=overwrite,
+                metadata=metadata,
+            )
             progress.update(
                 current=(
                     f"saved reviewed labels images={len(coco.images)} "
@@ -353,7 +362,12 @@ class DatasetController:
         """
         try:
             await self.storage.upload_blob(
-                self.container, key, data, overwrite=False, content_type=content_type
+                self.container,
+                key,
+                data,
+                overwrite=False,
+                content_type=content_type,
+                head_after_upload=False,
             )
         except BlobAlreadyExistsError:
             # Expected for idempotent retries when the object is already present.
@@ -362,6 +376,23 @@ class DatasetController:
         stored = await self.storage.download_blob(self.container, key)
         if stored != data:
             raise ReleaseConflict(f"Object already has different content: {key}")
+        return FileReference(key=key, sha256=sha256(data), size=len(data))
+
+    async def _put_content_addressed(
+        self, key: str, data: bytes, content_type: str
+    ) -> FileReference:
+        """Upload content-addressed bytes without an immediate read-back."""
+        try:
+            await self.storage.upload_blob(
+                self.container,
+                key,
+                data,
+                overwrite=False,
+                content_type=content_type,
+                head_after_upload=False,
+            )
+        except BlobAlreadyExistsError:
+            pass
         return FileReference(key=key, sha256=sha256(data), size=len(data))
 
     async def read_file(self, reference: FileReference) -> bytes:
@@ -557,6 +588,7 @@ class DatasetController:
             annotations.setdefault(annotation.image_id, []).append(annotation)
         images: dict[str, FileReference] = {}
         crops: list[CropReference] = []
+        crop_files: dict[str, FileReference] = {}
         with release_stage(
             spec.name,
             spec.version,
@@ -595,7 +627,12 @@ class DatasetController:
                         )
                         box, crop = crop_image(decoded, annotation.bbox)
                         key = f"png/classification/{sha256(crop)}.png"
-                        reference = await self._put_unchanged(key, crop, "image/png")
+                        reference = crop_files.get(key)
+                        if reference is None:
+                            reference = await self._put_content_addressed(
+                                key, crop, "image/png"
+                            )
+                            crop_files[key] = reference
                         crops.append(
                             CropReference(
                                 image_id=image.id,
@@ -632,6 +669,7 @@ class DatasetController:
                 manifest_bytes,
                 overwrite=False,
                 content_type="application/json",
+                head_after_upload=False,
             )
         except BlobAlreadyExistsError:
             # Expected for idempotent publish/retry when manifest already exists.
@@ -779,6 +817,7 @@ class DatasetController:
                 raise ValueError(
                     "Classifier crop mappings are incomplete or duplicated"
                 )
+            verified_crop_keys: set[str] = set()
             for crop in manifest.crops:
                 progress.update(
                     current=f"verify crop image_id={crop.image_id} annotation_id={crop.annotation_id}"
@@ -795,6 +834,7 @@ class DatasetController:
                     raise ValueError(
                         "Crop mapping does not match its reviewed annotation"
                     )
-                if verify_media:
+                if verify_media and crop.file.key not in verified_crop_keys:
                     await self.read_file(crop.file)
+                    verified_crop_keys.add(crop.file.key)
                 progress.update(crops=1)

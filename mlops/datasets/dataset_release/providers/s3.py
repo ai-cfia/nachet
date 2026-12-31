@@ -1,6 +1,7 @@
 """Dataset S3 extensions: atomic publication, scoped credentials, and cleanup."""
 
 from contextlib import closing
+from datetime import UTC, datetime
 from typing import Any, BinaryIO
 
 import boto3
@@ -145,6 +146,7 @@ class DatasetBlobOperations(BlobOperations):
         metadata = kwargs.get("metadata", {})
         tags = kwargs.get("tags", {})
         overwrite = kwargs.get("overwrite", True)
+        head_after_upload = kwargs.get("head_after_upload", True)
 
         # Convert data to bytes if it's a string
         data = ValidationHelper.convert_string_data_to_bytes(data)
@@ -199,8 +201,11 @@ class DatasetBlobOperations(BlobOperations):
             tagging: dict[str, list[dict[str, str]]] = {"TagSet": tag_set}
             self._client.put_object_tagging(Bucket=container, Key=name, Tagging=tagging)
 
-        # Get object metadata to build result
-        head_response = self._client.head_object(Bucket=container, Key=name)
+        head_response = (
+            self._client.head_object(Bucket=container, Key=name)
+            if head_after_upload
+            else {}
+        )
 
         # Build object URL
         endpoint_url = self._client.meta.endpoint_url
@@ -216,9 +221,9 @@ class DatasetBlobOperations(BlobOperations):
             container=container,
             name=name,
             etag=response.get("ETag", "").strip('"'),
-            last_modified=head_response.get("LastModified"),
+            last_modified=head_response.get("LastModified", datetime.now(UTC)),
             url=object_url,
-            size=head_response.get("ContentLength", 0),
+            size=head_response.get("ContentLength", len(data)),
             content_md5=content_md5,
         )
 

@@ -251,6 +251,56 @@ async def test_publish_retry_corrected_version_and_s3_readers(release_env):
         await controller.load_verified_release(spec.name, "v2", first.manifest_sha256)
 
 
+@pytest.mark.asyncio
+async def test_crop_uploads_are_read_once_during_validation(release_env):
+    controller, storage, _ = release_env
+
+    await controller.publish_release(specification(storage))
+
+    crop_keys = [
+        key for _, key in storage.objects if key.startswith("png/classification/")
+    ]
+    assert len(crop_keys) == 3
+    assert all(storage.reads.count(key) == 1 for key in crop_keys)
+
+
+@pytest.mark.asyncio
+async def test_duplicate_crop_bytes_are_uploaded_and_validated_once(release_env):
+    controller, storage, _ = release_env
+    spec = specification(storage).model_dump(mode="json")
+    duplicate = {**spec["coco"]["annotations"][0], "id": 14}
+    spec["coco"]["annotations"].append(duplicate)
+
+    with patch.object(storage, "upload_blob", wraps=storage.upload_blob) as upload:
+        await controller.publish_release(ReleaseSpec.model_validate(spec))
+
+    crop_uploads = [
+        call
+        for call in upload.call_args_list
+        if call.args[1].startswith("png/classification/")
+    ]
+    keys = [call.args[1] for call in crop_uploads]
+    assert len(keys) == len(set(keys)) == 3
+    duplicate_key = keys[0]
+    assert storage.reads.count(duplicate_key) == 1
+
+
+@pytest.mark.asyncio
+async def test_corrupt_crop_collision_is_rejected_during_validation(release_env):
+    controller, storage, _ = release_env
+    spec = specification(storage)
+    with patch.object(controller, "_validate", side_effect=OSError("Interrupted")):
+        with pytest.raises(OSError, match="Interrupted"):
+            await controller.publish_release(spec)
+    crop_key = next(
+        key for _, key in storage.objects if key.startswith("png/classification/")
+    )
+    storage.objects["datasets", crop_key] = b"corrupted"
+
+    with pytest.raises(ReleaseConflict, match="Object checksum/size mismatch"):
+        await controller.publish_release(spec)
+
+
 def test_combined_seed_outliers():
     categories = dict(enumerate("ABCDEFG"))
     seeds = dict(enumerate([0, 9, 10, 11, 12, 13, 40]))
@@ -773,12 +823,63 @@ async def test_preparation_rejects_staging_release(release_env, monkeypatch):
             await controller.publish_release(metadata.name, metadata.version)
     monkeypatch.setattr(
         "dataset_release.fiftyone_export.export_fiftyone_collection",
-        AsyncMock(return_value=(spec.coco, [])),
+        export := AsyncMock(return_value=(spec.coco, [])),
     )
     with pytest.raises(ReleaseConflict, match="not a draft"):
         await controller.prepare_fiftyone_release(
             metadata, dataset_name="seeds", label_field="boxes_verified"
         )
+    export.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_preparation_overwrites_staging_release_after_export(
+    release_env, monkeypatch
+):
+    controller, storage, _ = release_env
+    spec = specification(storage, crops=False)
+    metadata = ReleaseDefinition.model_validate(spec.model_dump(exclude={"coco"}))
+    await controller.create_release(metadata)
+    await controller.catalog.prepare(metadata.name, metadata.version, spec.coco)
+
+    with patch.object(controller, "_validate", side_effect=OSError("interrupted")):
+        with pytest.raises(OSError, match="interrupted"):
+            await controller.publish_release(metadata.name, metadata.version)
+    replacement = spec.coco.model_copy(deep=True)
+    replacement = replacement.model_copy(
+        update={
+            "annotations": [
+                replacement.annotations[0].model_copy(
+                    update={"bbox": [0.25, 1.25, 5.25, 5.0]}
+                ),
+                *replacement.annotations[1:],
+            ]
+        }
+    )
+    replacement_metadata = metadata.model_copy(
+        update={"author": "replacement reviewer"}
+    )
+    export = AsyncMock(return_value=(replacement, None))
+    monkeypatch.setattr(
+        "dataset_release.fiftyone_export.export_fiftyone_collection", export
+    )
+
+    prepared = await controller.prepare_fiftyone_release(
+        replacement_metadata,
+        dataset_name="seeds",
+        label_field="boxes_verified",
+        overwrite=True,
+    )
+
+    export.assert_awaited_once()
+    assert prepared.author == "replacement reviewer"
+    assert prepared.coco == replacement
+    registration = await controller.get_release_registration(
+        metadata.name, metadata.version
+    )
+    assert registration.status == "draft"
+    assert registration.request_sha256 is None
+    assert registration.manifest_sha256 is None
 
 
 def test_prepare_cli_accepts_workflow_creation_metadata():
@@ -806,6 +907,7 @@ def test_prepare_cli_accepts_workflow_creation_metadata():
     assert args.label_field == "boxes_verified"
     assert args.conversion_revision == "converter-v1"
     assert args.generate_crops is False
+    assert args.overwrite is False
 
 
 @pytest.mark.parametrize(
@@ -993,6 +1095,7 @@ async def test_cli_prepares_release_from_conversion_revision(release_env, monkey
     assert prepare.await_args.kwargs == {
         "dataset_name": "review-dataset",
         "label_field": "boxes_verified",
+        "overwrite": False,
     }
 
 
@@ -1439,6 +1542,26 @@ async def test_s3_successful_upload_preserves_overwrite_behavior():
     assert client.put_object.call_args.kwargs["IfNoneMatch"] == "*"
     await operations.upload_blob("datasets", "file.json", b"{}", overwrite=True)
     assert "IfNoneMatch" not in client.put_object.call_args.kwargs
+
+
+@pytest.mark.asyncio
+async def test_s3_content_addressed_upload_skips_post_upload_head():
+    client = Mock()
+    client.meta.endpoint_url = "https://s3.example.test"
+    client.put_object.return_value = {"ETag": '"etag"'}
+    operations = s3_storage(client)
+
+    result = await operations.upload_blob(
+        "datasets",
+        "png/classification/hash.png",
+        b"crop",
+        overwrite=False,
+        head_after_upload=False,
+    )
+
+    assert result["size"] == 4
+    assert result["etag"] == "etag"
+    client.head_object.assert_not_called()
 
 
 @pytest.mark.asyncio

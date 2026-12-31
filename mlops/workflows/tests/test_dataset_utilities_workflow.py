@@ -95,7 +95,7 @@ def test_dataset_utilities_workflow_is_ordered_and_optional():
         "dataset_curation.repair_bounding_boxes",
     ]
     assert parameters["curation-image"]["value"] == (
-        "ghcr.io/ai-cfia/nachet-dataset-release:0.3.11"
+        "ghcr.io/ai-cfia/nachet-dataset-release:0.3.12"
     )
 
 

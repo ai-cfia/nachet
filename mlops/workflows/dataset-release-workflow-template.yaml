@@ -13,7 +13,7 @@ spec:
   arguments:
     parameters:
       - name: image
-        value: ghcr.io/ai-cfia/nachet-dataset-release:0.3.11
+        value: ghcr.io/ai-cfia/nachet-dataset-release:0.3.12
         description: Dataset release image reference; defaults to the package version.
       - name: dataset-name
         description: Release name; separate from the FiftyOne dataset name.
@@ -27,6 +27,12 @@ spec:
           - fiftyone
           - publish-only
         description: Prepare from FiftyOne by default, or publish an existing prepared release.
+      - name: overwrite
+        value: "false"
+        enum:
+          - "false"
+          - "true"
+        description: Replace an existing release draft after checking its state; defaults to false.
       - name: fiftyone-dataset-name
         value: ""
         description: FiftyOne dataset to export; required in fiftyone mode.
@@ -65,13 +71,15 @@ spec:
       inputs:
         parameters:
           - name: image
-            default: ghcr.io/ai-cfia/nachet-dataset-release:0.3.11
+            default: ghcr.io/ai-cfia/nachet-dataset-release:0.3.12
           - name: dataset-name
           - name: dataset-version
           - name: container
             default: nachet-seed-image-dataset
           - name: source-mode
             default: fiftyone
+          - name: overwrite
+            default: "false"
           - name: fiftyone-dataset-name
             default: ""
           - name: label-set-name
@@ -118,6 +126,8 @@ spec:
                   value: "{{inputs.parameters.conversion-revision}}"
                 - name: generate-crops
                   value: "{{inputs.parameters.generate-crops}}"
+                - name: overwrite
+                  value: "{{inputs.parameters.overwrite}}"
                 - name: log-level
                   value: "{{inputs.parameters.log-level}}"
         - - name: publish
@@ -205,6 +215,7 @@ spec:
           - name: conversion-revision
           - name: generate-crops
           - name: log-level
+          - name: overwrite
       container:
         image: "{{inputs.parameters.image}}"
         imagePullPolicy: Always
@@ -225,6 +236,8 @@ spec:
           - "{{inputs.parameters.conversion-revision}}"
           - --generate-crops
           - "{{inputs.parameters.generate-crops}}"
+          - --overwrite
+          - "{{inputs.parameters.overwrite}}"
         envFrom:
           - secretRef:
               name: nachet-dataset-release
