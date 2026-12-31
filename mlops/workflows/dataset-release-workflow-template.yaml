@@ -13,7 +13,7 @@ spec:
   arguments:
     parameters:
       - name: image
-        value: ghcr.io/ai-cfia/nachet-dataset-release:0.3.12
+        value: ghcr.io/ai-cfia/nachet-dataset-release:0.3.13
         description: Dataset release image reference; defaults to the package version.
       - name: dataset-name
         description: Release name; separate from the FiftyOne dataset name.
@@ -71,7 +71,7 @@ spec:
       inputs:
         parameters:
           - name: image
-            default: ghcr.io/ai-cfia/nachet-dataset-release:0.3.12
+            default: ghcr.io/ai-cfia/nachet-dataset-release:0.3.13
           - name: dataset-name
           - name: dataset-version
           - name: container
@@ -270,7 +270,7 @@ spec:
             mountPath: /tmp
 
     - name: publish
-      activeDeadlineSeconds: 7200
+      activeDeadlineSeconds: 86400
       inputs:
         parameters:
           - name: image
@@ -321,7 +321,7 @@ spec:
             mountPath: /tmp
 
     - name: validate
-      activeDeadlineSeconds: 7200
+      activeDeadlineSeconds: 28800
       inputs:
         parameters:
           - name: image

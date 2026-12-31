@@ -685,9 +685,9 @@ for the intended code. Do not use the floating `main` tag. The shared
 runtime includes FiftyOne for curation but not Hugging Face Datasets or test
 dependencies.
 
-Publication and validation each have a 120-minute Argo execution deadline;
-FiftyOne preparation retains its 30-minute deadline. A pod that exceeds its
-deadline is terminated, even if it is still processing images.
+Publication has a 24-hour Argo execution deadline and validation has an 8-hour
+deadline; FiftyOne preparation retains its 30-minute deadline. A pod that
+exceeds its deadline is terminated, even if it is still processing images.
 
 Release commands log stage starts, completions, and a heartbeat every 30 seconds,
 including during blocked storage or database calls. Media preparation and

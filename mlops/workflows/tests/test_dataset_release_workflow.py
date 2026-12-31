@@ -14,11 +14,10 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
             (WORKFLOWS / "dataset-release-workflow-template.yaml").read_text(),
         )["spec"]
 
-    def test_publish_and_validation_have_two_hour_execution_budgets(self):
+    def test_publish_has_a_24_hour_and_validation_an_8_hour_execution_budget(self):
         templates = {item["name"]: item for item in self.release["templates"]}
-        for name in ("publish", "validate"):
-            with self.subTest(stage=name):
-                self.assertEqual(templates[name]["activeDeadlineSeconds"], 120 * 60)
+        self.assertEqual(templates["publish"]["activeDeadlineSeconds"], 24 * 60 * 60)
+        self.assertEqual(templates["validate"]["activeDeadlineSeconds"], 8 * 60 * 60)
         self.assertEqual(templates["prepare-release"]["activeDeadlineSeconds"], 1800)
 
     def test_log_level_is_configurable_and_reaches_every_step(self):
@@ -163,7 +162,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 self.assertEqual(defaults["evaluation-sets"], "[]")
                 self.assertEqual(
                     defaults["dataset-image"],
-                    "ghcr.io/ai-cfia/nachet-dataset-release:0.3.12",
+                    "ghcr.io/ai-cfia/nachet-dataset-release:0.3.13",
                 )
                 args = preflight["args"]
                 self.assertEqual(
@@ -348,7 +347,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
             for item in self.release["arguments"]["parameters"]
         }
         self.assertEqual(
-            parameters["image"], "ghcr.io/ai-cfia/nachet-dataset-release:0.3.12"
+            parameters["image"], "ghcr.io/ai-cfia/nachet-dataset-release:0.3.13"
         )
         self.assertEqual(parameters["fiftyone-dataset-name"], "")
         self.assertEqual(parameters["label-set-name"], "")
@@ -401,7 +400,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
         }
         self.assertEqual(
             release_parameters["image"]["default"],
-            "ghcr.io/ai-cfia/nachet-dataset-release:0.3.12",
+            "ghcr.io/ai-cfia/nachet-dataset-release:0.3.13",
         )
         for name in (
             "fiftyone-dataset-name",

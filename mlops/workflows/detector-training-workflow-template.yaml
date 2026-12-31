@@ -22,7 +22,7 @@ spec:
         description: >-
           Full dataset release image reference for release preflight and EDA.
           Use a digest to pin the build.
-        value: ghcr.io/ai-cfia/nachet-dataset-release:0.3.12
+        value: ghcr.io/ai-cfia/nachet-dataset-release:0.3.13
       - name: utility-image
         description: >-
           Full utility image reference for MLflow run and checkpoint steps.
