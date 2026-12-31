@@ -542,7 +542,7 @@ async def test_legacy_releases_keep_hashes_and_remain_retryable(release_env, sta
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["record_outputs", "manifest"])
+@pytest.mark.parametrize("failure", ["record_image_output", "manifest"])
 async def test_interrupted_publication_is_unselectable_and_retryable(
     release_env, failure
 ):
@@ -563,6 +563,77 @@ async def test_interrupted_publication_is_unselectable_and_retryable(
         assert (
             await session.scalar(select(func.count()).select_from(DatasetRelease)) == 1
         )
+
+
+@pytest.mark.asyncio
+async def test_crop_outputs_are_recorded_and_committed_per_image(release_env):
+    controller, storage, sessions = release_env
+    original = controller.catalog.record_image_output
+    recorded_positions = []
+
+    async def record_image_output(release_id, image, position, crops):
+        recorded_positions.append(position)
+        await original(release_id, image, position, crops)
+        async with sessions() as session:
+            count = await session.scalar(select(func.count()).select_from(DatasetCrop))
+            assert count == len(recorded_positions)
+
+    with (
+        patch.object(
+            controller.catalog,
+            "record_image_output",
+            side_effect=record_image_output,
+        ) as record,
+        patch("dataset_release.catalog.CATALOG_READ_BATCH_SIZE", 2),
+    ):
+        registration = await controller.publish_release(specification(storage))
+
+    assert record.await_count == 3
+    assert recorded_positions == [0, 1, 2]
+    assert registration.status == "ready"
+    async with sessions() as session:
+        assert await session.scalar(select(func.count()).select_from(DatasetCrop)) == 3
+
+
+@pytest.mark.asyncio
+async def test_retry_resumes_from_per_image_output_commits(release_env):
+    controller, storage, sessions = release_env
+    original = controller.catalog.record_image_output
+    calls = 0
+
+    async def interrupt_second_image(release_id, image, position, crops):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("Interrupted after first image")
+        await original(release_id, image, position, crops)
+
+    try:
+        with patch.object(
+            controller.catalog,
+            "record_image_output",
+            side_effect=interrupt_second_image,
+        ):
+            with pytest.raises(OSError, match="Interrupted after first image"):
+                await controller.publish_release(specification(storage))
+    finally:
+        calls = 0
+
+    async with sessions() as session:
+        assert await session.scalar(select(func.count()).select_from(DatasetCrop)) == 1
+        assert (
+            await session.scalar(
+                select(func.count())
+                .select_from(DatasetMembership)
+                .where(DatasetMembership.size.is_not(None))
+            )
+            == 1
+        )
+
+    registration = await controller.publish_release(specification(storage))
+    assert registration.status == "ready"
+    async with sessions() as session:
+        assert await session.scalar(select(func.count()).select_from(DatasetCrop)) == 3
 
 
 @pytest.mark.asyncio

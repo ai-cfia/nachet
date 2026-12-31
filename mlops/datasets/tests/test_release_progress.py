@@ -318,7 +318,6 @@ async def test_every_publication_stage_has_semantically_correct_progress(
         "validating-specification": "validate images=1 annotations=1",
         "claiming-release": "registry lock",
         "loading-claimed-specification": "reload claimed",
-        "recording-outputs": "record image sizes=1 and crop references=1",
         "building-manifest": "derive manifest from images=1 crops=1",
         "storing-manifest": "store key=releases/progress-test/v1/release.json",
         "marking-ready": "status=ready",

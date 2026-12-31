@@ -483,22 +483,16 @@ class DatasetController:
             ):
                 spec = await self.catalog.spec(spec.name, spec.version)
 
-        images, crops = await self._prepare_media(spec)
+        images, crops = await self._prepare_media(spec, registration)
         if registration.database_backed:
             with release_stage(
                 spec.name,
                 spec.version,
-                "recording-outputs",
-                current=(
-                    f"record image sizes={len(images)} and crop references={len(crops)}"
-                ),
-            ):
-                await self.catalog.record_outputs(registration.id, images, crops)
-            with release_stage(
-                spec.name,
-                spec.version,
                 "building-manifest",
-                current=f"derive manifest from images={len(images)} crops={len(crops)}",
+                current=(
+                    f"derive manifest from images={len(spec.coco.images)} "
+                    f"crops={len(spec.coco.annotations) if spec.generate_crops else 0}"
+                ),
             ):
                 manifest = await self.catalog.manifest(registration, spec)
         else:
@@ -577,19 +571,20 @@ class DatasetController:
         )
 
     async def _prepare_media(
-        self, spec: ReleaseSpec
+        self, spec: ReleaseSpec, registration: ReleaseRegistration
     ) -> tuple[dict[str, FileReference], list[CropReference]]:
         """Verify prepared PNGs and upload any requested classification crops.
 
-        Return image references keyed by blob path and crops in image order,
-        retaining each image's annotation order and retry bytes.
+        Database-backed releases record each image's outputs immediately. Legacy
+        releases retain their references to construct an immutable blob manifest.
         """
         annotations: dict[int, list] = {}
         for annotation in spec.coco.annotations:
             annotations.setdefault(annotation.image_id, []).append(annotation)
         images: dict[str, FileReference] = {}
         crops: list[CropReference] = []
-        crop_files: dict[str, FileReference] = {}
+        crop_position = 0
+        crop_count = 0
         with release_stage(
             spec.name,
             spec.version,
@@ -618,9 +613,11 @@ class DatasetController:
                     raise ValueError(
                         f"Image dimensions/format do not match COCO: {image.id}"
                     ) from error
-                images[image.file_name] = FileReference(
+                image_reference = FileReference(
                     key=image.file_name, sha256=digest, size=len(data)
                 )
+                image_crops: list[CropReference] = []
+                crop_files: dict[str, FileReference] = {}
                 if spec.generate_crops:
                     for annotation in annotations.get(image.id, []):
                         progress.update(
@@ -634,7 +631,7 @@ class DatasetController:
                                 key, crop, "image/png"
                             )
                             crop_files[key] = reference
-                        crops.append(
+                        image_crops.append(
                             CropReference(
                                 image_id=image.id,
                                 annotation_id=annotation.id,
@@ -645,8 +642,20 @@ class DatasetController:
                             )
                         )
                         progress.update(crops=1)
+                if registration.database_backed:
+                    await self.catalog.record_image_output(
+                        registration.id,
+                        image_reference,
+                        crop_position,
+                        image_crops,
+                    )
+                else:
+                    images[image.file_name] = image_reference
+                    crops.extend(image_crops)
+                crop_position += len(image_crops)
+                crop_count += len(image_crops)
                 progress.update(images=1)
-            if spec.generate_crops and not crops:
+            if spec.generate_crops and crop_count == 0:
                 raise ValueError(
                     "A classifier-ready release requires at least one crop"
                 )

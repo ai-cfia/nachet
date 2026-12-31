@@ -162,7 +162,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
                 self.assertEqual(defaults["evaluation-sets"], "[]")
                 self.assertEqual(
                     defaults["dataset-image"],
-                    "ghcr.io/ai-cfia/nachet-dataset-release:0.3.13",
+                    "ghcr.io/ai-cfia/nachet-dataset-release:0.3.14",
                 )
                 args = preflight["args"]
                 self.assertEqual(
@@ -347,7 +347,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
             for item in self.release["arguments"]["parameters"]
         }
         self.assertEqual(
-            parameters["image"], "ghcr.io/ai-cfia/nachet-dataset-release:0.3.13"
+            parameters["image"], "ghcr.io/ai-cfia/nachet-dataset-release:0.3.14"
         )
         self.assertEqual(parameters["fiftyone-dataset-name"], "")
         self.assertEqual(parameters["label-set-name"], "")
@@ -400,7 +400,7 @@ class DatasetReleaseWorkflowTests(unittest.TestCase):
         }
         self.assertEqual(
             release_parameters["image"]["default"],
-            "ghcr.io/ai-cfia/nachet-dataset-release:0.3.13",
+            "ghcr.io/ai-cfia/nachet-dataset-release:0.3.14",
         )
         for name in (
             "fiftyone-dataset-name",

@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -25,6 +25,8 @@ from .contract import (
 )
 from .errors import ReleaseConflict, ReleaseNotReady
 from .registry import DatasetCrop, DatasetMembership, DatasetRelease
+
+CATALOG_READ_BATCH_SIZE = 5_000
 
 if TYPE_CHECKING:
     from .release import ReleaseRegistration
@@ -393,40 +395,54 @@ class ReleaseCatalog:
                 ),
             )
 
-    async def record_outputs(
+    async def record_image_output(
         self,
         release_id: UUID,
-        images: dict[str, FileReference],
+        image: FileReference,
+        position: int,
         crops: list[CropReference],
     ) -> None:
-        """Record verified image sizes and replace crop references under a row lock.
+        """Record one image's size and crop lineage under the release row lock.
 
-        Completed releases are unchanged; staging retries record identical outputs.
+        A staging retry replaces only the crop rows belonging to this image.
         """
         async with self.sessions.begin() as session:
             row = await session.get(DatasetRelease, release_id, with_for_update=True)
             if row.status == "ready":
                 return
-            for member in await self.members(session, row):
-                member.size = images[f"png/detection/{member.sha256}.png"].size
-            # Concurrent retries record identical outputs under the row lock.
-            await session.execute(
-                delete(DatasetCrop).where(DatasetCrop.release_id == release_id)
+            result = await session.execute(
+                update(DatasetMembership)
+                .where(
+                    DatasetMembership.release_id == release_id,
+                    DatasetMembership.sha256 == image.sha256,
+                )
+                .values(size=image.size)
             )
-            await session.flush()
-            session.add_all(
-                [
-                    DatasetCrop(
-                        release_id=release_id,
-                        position=position,
-                        annotation_id=crop.annotation_id,
-                        pixel_box=list(crop.pixel_box),
-                        sha256=crop.file.sha256,
-                        size=crop.file.size,
+            if result.rowcount == 0:
+                raise ReleaseConflict(f"Prepared image is not registered: {image.key}")
+            annotation_ids = [crop.annotation_id for crop in crops]
+            if annotation_ids:
+                await session.execute(
+                    delete(DatasetCrop).where(
+                        DatasetCrop.release_id == release_id,
+                        DatasetCrop.annotation_id.in_(annotation_ids),
                     )
-                    for position, crop in enumerate(crops)
-                ]
-            )
+                )
+                await session.execute(
+                    insert(DatasetCrop),
+                    [
+                        {
+                            "id": uuid4(),
+                            "release_id": release_id,
+                            "position": position + offset,
+                            "annotation_id": crop.annotation_id,
+                            "pixel_box": list(crop.pixel_box),
+                            "sha256": crop.file.sha256,
+                            "size": crop.file.size,
+                        }
+                        for offset, crop in enumerate(crops)
+                    ],
+                )
 
     async def manifest(
         self, registration: ReleaseRegistration, spec: ReleaseSpec
@@ -439,34 +455,52 @@ class ReleaseCatalog:
         async with self.sessions() as session:
             row = await session.get(DatasetRelease, registration.id)
             images = {}
-            for member in await self.members(session, row):
+            members = await self.members(session, row)
+            for member in members:
                 key = f"png/detection/{member.sha256}.png"
                 images[key] = FileReference(
                     key=key, sha256=member.sha256, size=member.size
                 )
+                session.expunge(member)
             by_image = {image.id: image for image in spec.coco.images}
             by_annotation = {item.id: item for item in spec.coco.annotations}
             crops = []
-            for item in await session.scalars(
-                select(DatasetCrop)
-                .where(DatasetCrop.release_id == row.id)
-                .order_by(DatasetCrop.position)
-            ):
-                annotation = by_annotation[item.annotation_id]
-                crops.append(
-                    CropReference(
-                        image_id=annotation.image_id,
-                        annotation_id=item.annotation_id,
-                        category_id=annotation.category_id,
-                        split=by_image[annotation.image_id].split,
-                        pixel_box=item.pixel_box,
-                        file=FileReference(
-                            key=f"png/classification/{item.sha256}.png",
-                            sha256=item.sha256,
-                            size=item.size,
-                        ),
+            last_position = -1
+            while True:
+                batch = (
+                    await session.scalars(
+                        select(DatasetCrop)
+                        .where(
+                            DatasetCrop.release_id == row.id,
+                            DatasetCrop.position > last_position,
+                        )
+                        .order_by(DatasetCrop.position)
+                        .limit(CATALOG_READ_BATCH_SIZE)
                     )
-                )
+                ).all()
+                if not batch:
+                    break
+                for item in batch:
+                    annotation = by_annotation[item.annotation_id]
+                    crops.append(
+                        CropReference(
+                            image_id=annotation.image_id,
+                            annotation_id=item.annotation_id,
+                            category_id=annotation.category_id,
+                            split=by_image[annotation.image_id].split,
+                            pixel_box=item.pixel_box,
+                            file=FileReference(
+                                key=f"png/classification/{item.sha256}.png",
+                                sha256=item.sha256,
+                                size=item.size,
+                            ),
+                        )
+                    )
+                last_position = batch[-1].position
+                for item in batch:
+                    session.expunge(item)
+                if len(batch) < CATALOG_READ_BATCH_SIZE:
+                    break
             coco_bytes = canonical_json(spec.coco.model_dump(mode="json"))
             return ReleaseManifest(
                 **registration.metadata().model_dump(),
